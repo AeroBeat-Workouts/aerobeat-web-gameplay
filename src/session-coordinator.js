@@ -373,7 +373,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         state = "calibrating";
         pauseReason = "calibration_required";
       }
-    } else { sessionPurpose = "play"; sessionInputKind = "camera"; }
+    } else sessionPurpose = "play"; // implicit start after calibration keeps the run's input kind
     if (!hasRequiredLease()) {
       state = "paused_manual";
       pauseReason = "media_lease_unavailable";

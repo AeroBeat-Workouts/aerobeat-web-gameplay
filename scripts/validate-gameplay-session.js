@@ -1632,6 +1632,7 @@ for (const [label, wristX, timeMs] of [
   const started = xr.requestStart(1, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "xr" });
   assert.notEqual(started.reason, "media_lease_unavailable", "XR Play is camera-free");
   assert.equal(xr.getSnapshot().session.purpose, "play");
+  if (xr.getSnapshot().session.state === "calibrating") assert.notEqual(xr.requestStart(2).reason, "media_lease_unavailable", "implicit start after XR calibration keeps the XR input kind");
 }
 
 // Lifecycle commands reject invalid state re-entry and unknown active identities.
