@@ -297,13 +297,27 @@ export function lerpResolvedEquipmentPose(start, target, progress) {
 }
 
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs */
+/** Saber collider parts per frozen pose and volume (the swept judge re-tests the same poses). @type {WeakMap<object, Map<string, ReturnType<typeof resolveSaberColliderParts>>>} */
+const saberPartsCache = new WeakMap();
+/** @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
+function cachedSaberParts(pose, volume) {
+  if (typeof pose !== "object" || pose === null || !Object.isFrozen(pose)) return resolveSaberColliderParts(pose, volume);
+  const key = `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}`;
+  let byVolume = saberPartsCache.get(pose); if (!byVolume) { byVolume = new Map(); saberPartsCache.set(pose, byVolume); }
+  let parts = byVolume.get(key); if (!parts) { parts = resolveSaberColliderParts(pose, volume); byVolume.set(key, parts); }
+  return parts;
+}
+/** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
+const flowBoundsCache = new Map();
 function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3d = null) {
-  const parts = resolveSaberColliderParts(pose, volume);
+  const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (xr3d !== null) return parts.some((cylinder) => cylinderContactsNoteRectangle(cylinder, { x: box.centerX, y: box.centerY }, (xr3d.t - xr3d.centerMs) * 0.006));
-  const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);
+  const boundsKey = `${box.centerX}|${box.centerY}|${box.halfX}|${box.halfY}|${timingWindowMs}`;
+  let bounds = flowBoundsCache.get(boundsKey);
+  if (!bounds) { if (flowBoundsCache.size > 256) flowBoundsCache.clear(); bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs); flowBoundsCache.set(boundsKey, bounds); }
   return parts.some((capsule) => segmentContactsRectangle(capsule.start, capsule.end, bounds, capsule.radius));
 }
 
