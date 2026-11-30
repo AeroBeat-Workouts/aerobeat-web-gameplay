@@ -889,7 +889,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // frozen evidence. It must pass the SAME pose/sample identity and anchor
       // checks as latched F4; never accept an arbitrary cached pose on loss.
       if (sample === null) throw gameplayError("equipment_poses_invalid", "Equipment pose requires a current valid measured wrist");
-      if (Math.abs(pose.anchor.x - sample.sx) > equipmentPoseAnchorEpsilonWu || Math.abs(pose.anchor.y - sample.sy) > equipmentPoseAnchorEpsilonWu || Math.abs(pose.anchor.z) > equipmentPoseAnchorEpsilonWu) throw gameplayError("equipment_poses_invalid", "Equipment pose anchor must match its measured wrist in judge space");
+      if (Math.abs(pose.anchor.x - sample.sx) > equipmentPoseAnchorEpsilonWu || Math.abs(pose.anchor.y - sample.sy) > equipmentPoseAnchorEpsilonWu || !anchorDepthAccepted(pose.anchor.z)) throw gameplayError("equipment_poses_invalid", "Equipment pose anchor must match its measured wrist in judge space");
       identities.add(pose.configIdentity.value);
     }
     if (identities.size !== 1) throw gameplayError("equipment_poses_invalid", "Equipment pose roles must share one config identity");
@@ -920,7 +920,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     return poses.size === 2 && [...poses].every(([role, pose]) => {
       const accepted = prior.poses.get(role);
       const sample = role === "left_wrist" ? previousLeftWristSample : previousRightWristSample;
-      return accepted !== undefined && sample !== null && pose.mode === accepted.mode && pose.geometryIdentity === accepted.geometryIdentity && pose.configIdentity.value === accepted.configIdentity.value && Math.abs(pose.anchor.x - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(pose.anchor.y - sample.sy) <= equipmentPoseAnchorEpsilonWu && Math.abs(pose.anchor.z) <= equipmentPoseAnchorEpsilonWu;
+      return accepted !== undefined && sample !== null && pose.mode === accepted.mode && pose.geometryIdentity === accepted.geometryIdentity && pose.configIdentity.value === accepted.configIdentity.value && Math.abs(pose.anchor.x - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(pose.anchor.y - sample.sy) <= equipmentPoseAnchorEpsilonWu && anchorDepthAccepted(pose.anchor.z);
     });
   }
 
@@ -943,6 +943,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (!pose) throw gameplayError("equipment_poses_invalid", "Collider equipment pose is unavailable");
     return pose;
   }
+
+  /**
+   * Webcam equipment has no depth: anchors sit on the hit plane (Z = 0). VR
+   * runs (input "xr") carry the measured controller depth so punch reach and
+   * the 3D saber count; it stays bounded to the visible track near the athlete.
+   * @param {number} z
+   */
+  function anchorDepthAccepted(z) { return sessionInputKind === "xr" ? Number.isFinite(z) && Math.abs(z) <= 4 : Math.abs(z) <= equipmentPoseAnchorEpsilonWu; }
 
   /** @param {unknown} value @returns {DataRecord} */
   function normalizeInputSnapshot(value) {
@@ -1497,7 +1505,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         return matchesAuthoredDirection(direction, samples.first, samples.second, Number(eventSettings.directionToleranceDegrees));
       };
       const requiresDirection = eventSettings.enforceAuthoredDirection === true && event.direction !== undefined;
-      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, reprojectEquipmentPose, requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)));
+      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, reprojectEquipmentPose, requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)), sessionInputKind === "xr");
       if (swept === null) continue;
       // A qualified near is only a private candidate: real capsule contact
       // anywhere in the eligible window still takes precedence.

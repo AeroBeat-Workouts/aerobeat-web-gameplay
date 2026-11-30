@@ -297,10 +297,13 @@ export function lerpResolvedEquipmentPose(start, target, progress) {
 }
 
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs */
-function flowSweptContactAtPose(box, pose, volume, timingWindowMs) {
-  const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);
+function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3d = null) {
   const parts = resolveSaberColliderParts(pose, volume);
   if (volume.scale === 0) return false;
+  // VR rules: the real 3D blade against the note rectangle at its moving Z
+  // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
+  if (xr3d !== null) return parts.some((cylinder) => cylinderContactsNoteRectangle(cylinder, { x: box.centerX, y: box.centerY }, (xr3d.t - xr3d.centerMs) * 0.006));
+  const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);
   return parts.some((capsule) => segmentContactsRectangle(capsule.start, capsule.end, bounds, capsule.radius));
 }
 
@@ -324,8 +327,9 @@ function flowSweptContactAtPose(box, pose, volume, timingWindowMs) {
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
  * @param {(contactMs:number) => boolean} [qualifiesHit] Optional pure time predicate for direction. Initially called only at real contacts; after the first rejected contact, called BEFORE geometry at later samples, including noncontacts. False then skips pose reconstruction/projection. Rejected real contacts still suppress near fallback. Omitted preserves geometry-only selection.
  * @param {(contactMs:number) => void} [onRejectedContact] Observation only: called for a real geometric contact rejected by qualifiesHit, never for qualifier-only prechecks.
+ * @param {boolean} [solid3d] VR rules: test the real 3D blade against the note at its moving Z.
  */
-export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, qualifiesHit, onRejectedContact) {
+export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, qualifiesHit, onRejectedContact, solid3d = false) {
   if (history.length === 0) return null;
   const box = flowNoteCellBox(event);
   const center = Number(event.centerTimestampMs);
@@ -338,7 +342,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
     const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
     if (qualified === false) continue;
     const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-    if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs)) continue;
+    if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? { t, centerMs: center } : null)) continue;
     hadContact = true;
     if (qualified === true || !qualifiesHit || qualifiesHit(t)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
     onRejectedContact?.(t);
