@@ -1621,6 +1621,19 @@ for (const [label, wristX, timeMs] of [
   assert.deepEqual(coordinator.requestStart(0), { accepted: false, reason: "media_lease_unavailable" });
 }
 
+// VR slice 3: camera-free XR Play needs only the audio lease; webcam Play still needs the camera.
+{
+  const audioOnly = { schema: "aerobeat/media_lease_snapshot", version: 1, ownerInstanceId: "game-a", generation: 1, state: "owned", resources: ["audio"] };
+  const webcam = createAeroGameplaySessionCoordinator({ sessionId: "xr-lease-webcam", instanceId: "game-a" });
+  webcam.configureContent(config([])); webcam.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) }); webcam.setLeaseSnapshot(audioOnly);
+  assert.deepEqual(webcam.requestStart(1, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" }), { accepted: false, reason: "media_lease_unavailable" });
+  const xr = createAeroGameplaySessionCoordinator({ sessionId: "xr-lease-xr", instanceId: "game-a" });
+  xr.configureContent(config([])); xr.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) }); xr.setLeaseSnapshot(audioOnly);
+  const started = xr.requestStart(1, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "xr" });
+  assert.notEqual(started.reason, "media_lease_unavailable", "XR Play is camera-free");
+  assert.equal(xr.getSnapshot().session.purpose, "play");
+}
+
 // Lifecycle commands reject invalid state re-entry and unknown active identities.
 {
   const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "lifecycle" });

@@ -100,6 +100,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let generation = 0;
   let state = /** @type {AeroGameplaySessionState} */ ("idle");
   let sessionPurpose = /** @type {AeroGameplaySessionPurpose} */ ("play");
+  /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
+  let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
@@ -360,6 +362,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       generation += 1;
       clearRunTruth();
       sessionPurpose = nextPurpose;
+      sessionInputKind = request?.input === "xr" ? "xr" : "camera";
       pauseReason = null;
       if (nextPurpose === "visual_test") {
         calibrationId = null;
@@ -370,7 +373,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         state = "calibrating";
         pauseReason = "calibration_required";
       }
-    } else sessionPurpose = "play";
+    } else { sessionPurpose = "play"; sessionInputKind = "camera"; }
     if (!hasRequiredLease()) {
       state = "paused_manual";
       pauseReason = "media_lease_unavailable";
@@ -759,6 +762,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     generation += 1;
     clearRunTruth();
     sessionPurpose = "play";
+    sessionInputKind = "camera";
     recordedPlayReplay = false;
     state = packageId === null ? "idle" : "calibrating";
     pauseReason = packageId === null ? null : "calibration_required";
@@ -1042,7 +1046,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** @param {DataRecord | null} candidate */
   function hasRequiredLeaseSnapshot(candidate) {
     if (!candidate || !instanceId) return true;
-    return candidate.ownerInstanceId === instanceId && candidate.state === "owned" && Array.isArray(candidate.resources) && candidate.resources.includes("audio") && (sessionPurpose === "visual_test" || candidate.resources.includes("camera"));
+    return candidate.ownerInstanceId === instanceId && candidate.state === "owned" && Array.isArray(candidate.resources) && candidate.resources.includes("audio") && (sessionPurpose === "visual_test" || sessionInputKind === "xr" || candidate.resources.includes("camera"));
   }
   function hasRequiredLease() { return hasRequiredLeaseSnapshot(leaseSnapshot); }
 
@@ -2021,7 +2025,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function updateScore(tier, scoreVariant, scoreProfile, settings, colliderSettings) {
     const resolvedColliderSettings = isBoxingColliderRuleset(scoreVariant.rulesetId) ? boxingColliderSettings : colliderSettings;
-    const key = scorePartitionKey(scoreVariant, scoreProfile, settings, resolvedColliderSettings, equipmentConfigIdentityValue, kneeColliderSettings);
+    const key = scorePartitionKey(scoreVariant, scoreProfile, settings, resolvedColliderSettings, equipmentConfigIdentityValue, kneeColliderSettings) + (sessionInputKind === "xr" ? "|input:xr" : "");
     const current = scorePartition(scoreVariant, scoreProfile, settings, resolvedColliderSettings);
     const next = { ...current };
     if (tier === "miss") { next.misses += 1; next.combo = 0; }
@@ -2040,7 +2044,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const resolvedColliderSettings = isBoxingColliderRuleset(scoreVariant.rulesetId) ? boxingColliderSettings : colliderSettings;
     const colliderRuleset = scoreVariant.rulesetId === FLOW_COLLIDER_RULESET || isBoxingColliderRuleset(scoreVariant.rulesetId);
     if (colliderRuleset && equipmentConfigIdentityValue === null) throw gameplayError("equipment_config_identity_missing", "Collider score partitions require locked equipment config identity");
-    const key = scorePartitionKey(scoreVariant, scoreProfile, settings, resolvedColliderSettings, equipmentConfigIdentityValue, kneeColliderSettings);
+    const key = scorePartitionKey(scoreVariant, scoreProfile, settings, resolvedColliderSettings, equipmentConfigIdentityValue, kneeColliderSettings) + (sessionInputKind === "xr" ? "|input:xr" : "");
     const colliderIdentity = scoreVariant.rulesetId === FLOW_COLLIDER_RULESET ? flowColliderSettingsIdentity(resolvedColliderSettings) : null;
     const boxingIdentity = isBoxingColliderRuleset(scoreVariant.rulesetId) ? boxingColliderSettingsIdentity(resolvedColliderSettings) : null;
     const kneeIdentity = scoreVariant.rulesetId === BOXING_KNEE_RULESET ? kneeColliderSettingsIdentity(kneeColliderSettings) : null;
