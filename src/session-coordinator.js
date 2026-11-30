@@ -950,6 +950,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    * the 3D saber count; it stays bounded to the visible track near the athlete.
    * @param {number} z
    */
+  /** VR (input "xr") keeps the measured controller rotation: no reprojection, so resolved poses are cacheable. */
+  function frameReprojector() { return sessionInputKind === "xr" ? undefined : reprojectEquipmentPose; }
+
   function anchorDepthAccepted(z) { return sessionInputKind === "xr" ? Number.isFinite(z) && Math.abs(z) <= 4 : Math.abs(z) <= equipmentPoseAnchorEpsilonWu; }
 
   /** @param {unknown} value @returns {DataRecord} */
@@ -1505,7 +1508,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         return matchesAuthoredDirection(direction, samples.first, samples.second, Number(eventSettings.directionToleranceDegrees));
       };
       const requiresDirection = eventSettings.enforceAuthoredDirection === true && event.direction !== undefined;
-      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, reprojectEquipmentPose, requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)), sessionInputKind === "xr");
+      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)), sessionInputKind === "xr");
       if (swept === null) continue;
       // A qualified near is only a private candidate: real capsule contact
       // anywhere in the eligible window still takes precedence.
@@ -1525,7 +1528,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     }
     accepted.sort((a, b) => Number(a.event.centerTimestampMs) - Number(b.event.centerTimestampMs) || compareCodePoints(String(a.event.eventId), String(b.event.eventId)));
     for (const candidate of accepted) {
-      const sliceT = internalFlowFirstContactSliceT(candidate.event, candidate.poseHistory, candidate.windowMs, candidate.volume, candidate.contact, candidate.afterWindowMs, reprojectEquipmentPose);
+      const sliceT = internalFlowFirstContactSliceT(candidate.event, candidate.poseHistory, candidate.windowMs, candidate.volume, candidate.contact, candidate.afterWindowMs, frameReprojector());
       recordJudgementAt(candidate.event, "hit", Object.freeze([]), /** @type {AeroGameplayEvidenceSnapshot} */ (latestEvidence), false, candidate.contact.firstContactMs, candidate.contact.hitDepthHalf);
       if (sliceT !== null && Number.isFinite(sliceT) && sliceT >= 0.15 && sliceT <= 0.85) flowSliceByEventId.set(String(candidate.event.eventId), sliceT);
     }
@@ -1766,7 +1769,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, reprojectEquipmentPose);
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector());
 
         if (swept === null) continue;
         const directionSamples = directionSamplesAtContact(poseHistory, swept.firstContactMs, current);
@@ -1782,8 +1785,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         // Guard poses use each role's exact resolved glove hull, swept across
         // the window (time-based, same semantics as the punch branch).
-        const leftSwept = left !== null && !seedLeftOnly ? sweptGloveObbContactsBoxingTarget(leftTarget, evaluationLeftPoseHistory, windowMs, volume, null, reprojectEquipmentPose) : null;
-        const rightSwept = right !== null && !seedRightOnly ? sweptGloveObbContactsBoxingTarget(rightTarget, evaluationRightPoseHistory, windowMs, volume, null, reprojectEquipmentPose) : null;
+        const leftSwept = left !== null && !seedLeftOnly ? sweptGloveObbContactsBoxingTarget(leftTarget, evaluationLeftPoseHistory, windowMs, volume, null, frameReprojector()) : null;
+        const rightSwept = right !== null && !seedRightOnly ? sweptGloveObbContactsBoxingTarget(rightTarget, evaluationRightPoseHistory, windowMs, volume, null, frameReprojector()) : null;
         if (leftSwept === null || rightSwept === null) continue;
         guardCandidates.push({ event, evidence: validSample, contactMs: Math.max(leftSwept.firstContactMs, rightSwept.firstContactMs), leftContact: true, rightContact: true, hitDepthHalf: leftSwept.hitDepthHalf === "front" && rightSwept.hitDepthHalf === "front" ? "front" : "back" });
       }

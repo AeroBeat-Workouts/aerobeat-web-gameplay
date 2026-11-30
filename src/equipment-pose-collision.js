@@ -491,6 +491,22 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
  * @returns {ResolvedPose}
  */
 export function resolvePoseAt(history, t, reprojectEquipmentPose) {
+  // Without a reprojector (VR keeps the stored controller rotation), a frozen history at one time
+  // always resolves to the same pose: cache it, since every candidate note re-samples the same
+  // times each frame. Reprojected (webcam) poses depend on per-frame state and are never cached.
+  if (reprojectEquipmentPose || !Object.isFrozen(history)) return resolvePoseAtUncached(history, t, reprojectEquipmentPose);
+  let byTime = resolvedPoseCache.get(history);
+  if (!byTime) { byTime = new Map(); resolvedPoseCache.set(history, byTime); }
+  const cached = byTime.get(t);
+  if (cached !== undefined) return cached;
+  const resolved = resolvePoseAtUncached(history, t, undefined);
+  byTime.set(t, resolved);
+  return resolved;
+}
+/** @type {WeakMap<object, Map<number, ResolvedPose>>} */
+const resolvedPoseCache = new WeakMap();
+/** @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} t @param {ReprojectEquipmentPose} [reprojectEquipmentPose] @returns {ResolvedPose} */
+function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
   if (t <= history[0].t) return history[0].pose;
   for (let index = 0; index < history.length - 1; index += 1) {
     const from = history[index]; const to = history[index + 1];
