@@ -573,7 +573,10 @@ function overlapSampleTimes(history, start, end, center) {
   for (let index = 0; index < history.length - 1; index += 1) {
     const low = Math.max(start, history[index].t); const high = Math.min(end, history[index + 1].t);
     if (low > high || history[index + 1].t <= history[index].t) continue;
-    for (let step = 0; step <= 24; step += 1) times.add(low + (high - low) * step / 24);
+    // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
+    // webcam (~67 ms) and pointer (~17 ms) segments keep the original 24.
+    const steps = history[index + 1].t - history[index].t < 15 ? 4 : 24;
+    for (let step = 0; step <= steps; step += 1) times.add(low + (high - low) * step / steps);
     if (center >= low && center <= high) times.add(center);
   }
   return [...times].sort((a, b) => a - b);
