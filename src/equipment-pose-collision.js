@@ -491,19 +491,23 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
  * @returns {ResolvedPose}
  */
 export function resolvePoseAt(history, t, reprojectEquipmentPose) {
-  // Without a reprojector (VR keeps the stored controller rotation), a frozen history at one time
-  // always resolves to the same pose: cache it, since every candidate note re-samples the same
-  // times each frame. Reprojected (webcam) poses depend on per-frame state and are never cached.
-  if (reprojectEquipmentPose || !Object.isFrozen(history)) return resolvePoseAtUncached(history, t, reprojectEquipmentPose);
-  let byTime = resolvedPoseCache.get(history);
-  if (!byTime) { byTime = new Map(); resolvedPoseCache.set(history, byTime); }
-  const cached = byTime.get(t);
+  // Without a reprojector (VR keeps the stored controller rotation) the pose at time t depends only
+  // on the frozen history entries around t (the bracketing pair and the one before), which persist
+  // across frames: cache per entry so every candidate note and later frames reuse it. Reprojected
+  // (webcam) poses depend on per-frame state and are never cached.
+  if (reprojectEquipmentPose) return resolvePoseAtUncached(history, t, reprojectEquipmentPose);
+  let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1;
+  const from = history[index]; const previous = history[index - 1] ?? null; const to = history[index + 1] ?? null;
+  if (!Object.isFrozen(from) || t <= history[0].t || to === null) return resolvePoseAtUncached(history, t, undefined);
+  let byTime = resolvedPoseCache.get(from);
+  if (!byTime || byTime.to !== to || byTime.previous !== previous) { byTime = { to, previous, poses: new Map() }; resolvedPoseCache.set(from, byTime); }
+  const cached = byTime.poses.get(t);
   if (cached !== undefined) return cached;
   const resolved = resolvePoseAtUncached(history, t, undefined);
-  byTime.set(t, resolved);
+  byTime.poses.set(t, resolved);
   return resolved;
 }
-/** @type {WeakMap<object, Map<number, ResolvedPose>>} */
+/** @type {WeakMap<object, {to:object|null, previous:object|null, poses:Map<number, ResolvedPose>}>} */
 const resolvedPoseCache = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} t @param {ReprojectEquipmentPose} [reprojectEquipmentPose] @returns {ResolvedPose} */
 function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
