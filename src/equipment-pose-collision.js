@@ -307,6 +307,14 @@ function cachedSaberParts(pose, volume) {
   let parts = byVolume.get(key); if (!parts) { parts = resolveSaberColliderParts(pose, volume); byVolume.set(key, parts); }
   return parts;
 }
+/** Per note and window: history segments (start entry -> end entry) whose samples never touched it. @type {WeakMap<object, Map<string, WeakMap<object, object>>>} */
+const contactFreeSegmentCache = new WeakMap();
+/** @param {object} event @param {string} key @returns {WeakMap<object, object>} */
+function contactFreeSegments(event, key) {
+  let byKey = contactFreeSegmentCache.get(event); if (!byKey) { byKey = new Map(); contactFreeSegmentCache.set(event, byKey); }
+  let segments = byKey.get(key); if (!segments) { segments = new WeakMap(); byKey.set(key, segments); }
+  return segments;
+}
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3d = null) {
@@ -350,17 +358,26 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const windowStart = center - timingWindowMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
+  // Without a reprojector (VR) each frozen history segment is pure geometry for this note, so a
+  // segment whose samples never touched the note is skipped on later frames (exact: only
+  // contact-free segments are remembered; the newest segment is always tested).
+  const memo = !reprojectEquipmentPose && Object.isFrozen(history) ? contactFreeSegments(event, `${windowStart}|${windowEnd}|${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}|${solid3d}|${timingWindowMs}`) : null;
+  /** @type {Map<object, boolean>} */ const segmentTouched = new Map();
   for (const t of overlapSampleTimes(history, windowStart, windowEnd, center)) {
     // Once real geometry suppresses near fallback, direction alone can reject
     // later samples. A direction pass still requires the exact real geometry.
     const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
     if (qualified === false) continue;
+    let segment = null;
+    if (memo) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
     const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
     if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? { t, centerMs: center } : null)) continue;
+    if (segment) segmentTouched.set(segment, true);
     hadContact = true;
     if (qualified === true || !qualifiesHit || qualifiesHit(t)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
     onRejectedContact?.(t);
   }
+  if (memo) for (const [segment, touched] of segmentTouched) if (!touched) { const index = history.indexOf(/** @type {never} */ (segment)); if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]); }
   // Wrong-way real contact must not be reclassified as a spatial near.
   if (hadContact) return null;
   // No contact: check for a near-miss. The saber must have been within a
