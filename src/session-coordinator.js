@@ -1791,7 +1791,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector());
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event);
 
         if (swept === null) continue;
         // VR: a real punch, not a held hand: glove speed and travel direction at contact.
@@ -1809,8 +1809,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         // Guard poses use each role's exact resolved glove hull, swept across
         // the window (time-based, same semantics as the punch branch).
-        const leftSwept = left !== null && !seedLeftOnly ? sweptGloveObbContactsBoxingTarget(leftTarget, evaluationLeftPoseHistory, windowMs, volume, null, frameReprojector()) : null;
-        const rightSwept = right !== null && !seedRightOnly ? sweptGloveObbContactsBoxingTarget(rightTarget, evaluationRightPoseHistory, windowMs, volume, null, frameReprojector()) : null;
+        const leftSwept = left !== null && !seedLeftOnly ? sweptGloveObbContactsBoxingTarget(leftTarget, evaluationLeftPoseHistory, windowMs, volume, null, frameReprojector(), event) : null;
+        const rightSwept = right !== null && !seedRightOnly ? sweptGloveObbContactsBoxingTarget(rightTarget, evaluationRightPoseHistory, windowMs, volume, null, frameReprojector(), event) : null;
         if (leftSwept === null || rightSwept === null) continue;
         guardCandidates.push({ event, evidence: validSample, contactMs: Math.max(leftSwept.firstContactMs, rightSwept.firstContactMs), leftContact: true, rightContact: true, hitDepthHalf: leftSwept.hitDepthHalf === "front" && rightSwept.hitDepthHalf === "front" ? "front" : "back" });
       }

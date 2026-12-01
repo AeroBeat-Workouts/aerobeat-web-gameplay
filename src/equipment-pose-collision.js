@@ -85,7 +85,7 @@ export function resolvedGloveObbContactsBoxingTarget(target, pose, songTimeMs, t
 /** Play's later visibility deadline extends only eligibility, never glove depth. */
 function boxingContactAtEligibleTime(target, pose, songTimeMs, timingWindowMs, volume, afterWindowMs) {
   if (songTimeMs < target.centerTimestampMs - timingWindowMs || songTimeMs > (afterWindowMs ?? target.centerTimestampMs + timingWindowMs)) return false;
-  const parts = resolveGloveColliderParts(pose, volume);
+  const parts = cachedGloveParts(pose, volume);
   const z = (songTimeMs - target.centerTimestampMs) * 0.006;
   if (!Number.isFinite(z)) throw new TypeError("boxing_target_geometry_nonfinite");
   return parts.some((cylinder) => cylinderContactsNoteRectangle(cylinder, target, z));
@@ -501,18 +501,59 @@ function saberNearCell(capsule, box, margin) {
  * @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume
  * @param {number | null} [afterWindowMs] Play note deadline; null uses the base window.
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
+ * @param {object} [memoOwner] Stable per-note identity (the scored event); enables the VR contact-free segment memo.
  */
-export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose) {
+export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, memoOwner) {
   if (volume.scale === 0 || history.length === 0) return null;
   const center = Number(target.centerTimestampMs);
   const windowStart = center - timingWindowMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
+  // An ascending history entirely outside the window yields no sample time (exact early exit).
+  if (isAscendingHistory(history) && (windowEnd < history[0].t || windowStart > history[history.length - 1].t)) return null;
+  // VR (no reprojector): a frozen segment's samples are pure geometry for this note, so a segment
+  // that never touched it is skipped on later frames while its previous/next entries are unchanged
+  // (they fix every interpolated pose inside it). The newest segment is always retested.
+  const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? contactFreeSegments(memoOwner, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${windowStart}|${windowEnd}|${timingWindowMs}|${volumeKey(volume)}`) : null;
+  /** @type {Map<object, number>} */ const segmentIndex = new Map();
   for (const t of overlapSampleTimes(history, windowStart, windowEnd, center)) {
+    let segment = null;
+    if (memo) {
+      const index = segmentBefore(history, t);
+      if (index < history.length - 1 && t > history[index].t) {
+        segment = history[index]; const known = memo.get(segment);
+        if (known && known.next === history[index + 1] && known.previous === (history[index - 1] ?? null)) continue;
+        segmentIndex.set(segment, index);
+      }
+    }
     const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
     if (boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
   }
+  if (memo) for (const [segment, index] of segmentIndex) if (index < history.length - 2) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
   return null;
 }
+/** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
+function volumeKey(volume) { return `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${Object.hasOwn(volume, "depthBackwardAthleteFacing")}|${volume.depthBackwardAthleteFacing}`; }
+/** Glove collider parts per frozen pose and volume; every note in the window re-tests the same poses. @type {WeakMap<object, Map<string, ReturnType<typeof resolveGloveColliderParts>>>} */
+const glovePartsCache = new WeakMap();
+/** @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
+function cachedGloveParts(pose, volume) {
+  if (typeof pose !== "object" || pose === null || !Object.isFrozen(pose)) return resolveGloveColliderParts(pose, volume);
+  const key = volumeKey(volume);
+  let byVolume = glovePartsCache.get(pose); if (!byVolume) { byVolume = new Map(); glovePartsCache.set(pose, byVolume); }
+  let parts = byVolume.get(key); if (!parts) { parts = resolveGloveColliderParts(pose, volume); byVolume.set(key, parts); }
+  return parts;
+}
+/** Strictly ascending `t` (pushPoseHistory's invariant); memoized per frozen history. @type {WeakMap<object, boolean>} */
+const ascendingHistories = new WeakMap();
+/** @param {ReadonlyArray<Readonly<{t:number}>>} history */
+function isAscendingHistory(history) {
+  const frozen = Object.isFrozen(history); if (frozen) { const known = ascendingHistories.get(history); if (known !== undefined) return known; }
+  let ascending = true; for (let index = 1; index < history.length; index += 1) if (!(history[index].t > history[index - 1].t)) { ascending = false; break; }
+  if (frozen) ascendingHistories.set(history, ascending);
+  return ascending;
+}
+/** Largest index i with i === 0 or history[i].t < t (the same index resolvePoseAt's linear walk finds). @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
+function segmentBefore(history, t) { let low = 0, high = history.length - 1; while (low < high) { const mid = (low + high + 1) >> 1; if (history[mid].t < t) low = mid; else high = mid - 1; } return low; }
 
 /**
  * Resolve the interpolated pose at song time t for an ascending pose history.
@@ -622,8 +663,12 @@ function interpolatePoseAnchor(from, to, previous, p, duration) {
  */
 function overlapSampleTimes(history, start, end, center) {
   const times = new Set();
-  for (const entry of history) if (entry.t >= start && entry.t <= end) times.add(entry.t);
-  for (let index = 0; index < history.length - 1; index += 1) {
+  // Ascending histories visit only entries/segments that can overlap [start, end]; same times.
+  const ascending = isAscendingHistory(history);
+  const first = ascending ? Math.max(0, segmentBefore(history, start) - 1) : 0;
+  for (let index = first; index < history.length; index += 1) { const entry = history[index]; if (ascending && entry.t > end) break; if (entry.t >= start && entry.t <= end) times.add(entry.t); }
+  for (let index = first; index < history.length - 1; index += 1) {
+    if (ascending && history[index].t > end) break;
     const low = Math.max(start, history[index].t); const high = Math.min(end, history[index + 1].t);
     if (low > high || history[index + 1].t <= history[index].t) continue;
     // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
