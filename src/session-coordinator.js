@@ -1519,7 +1519,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // (front = early, back = late). Projection into judge XY naturally
       // preserves local-axis roll and shortens under out-of-plane tilt; no
       // renderer/GLB bounds or fixed fallback apply.
-      const volume = colliderVolumeSettings(eventSettings);
+      // VR sabers are Beat Saber-thin: half the blade radius, matching the rendered blade.
+      const baseVolume = colliderVolumeSettings(eventSettings), volume = sessionInputKind === "xr" ? { ...baseVolume, scale: baseVolume.scale * 0.5 } : baseVolume;
       const windowMs = Number(eventSettings.timingWindowMs);
       const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
       const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
