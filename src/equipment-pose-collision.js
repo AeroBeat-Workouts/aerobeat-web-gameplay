@@ -112,6 +112,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   const minX = target.x - half; const maxX = target.x + half;
   const minY = target.y - half; const maxY = target.y + half;
   if (![minX, maxX, minY, maxY, z, length, radius, radius * radius].every(Number.isFinite)) throw new TypeError("boxing_target_geometry_nonfinite");
+  // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
+  // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
+  if (z < Math.min(cylinder.start.z, cylinder.end.z) - radius || z > Math.max(cylinder.start.z, cylinder.end.z) + radius ||
+    maxX < Math.min(cylinder.start.x, cylinder.end.x) - radius || minX > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
+    maxY < Math.min(cylinder.start.y, cylinder.end.y) - radius || minY > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
   const axis = cylinder.axis;
   // For each XY point on the target plane, compute its axial coordinate
   // relative to the back cap. The caps bound that coordinate, while the
