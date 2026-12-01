@@ -107,8 +107,10 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   const dz = cylinder.end.z - cylinder.start.z;
   const length = Math.hypot(dx, dy, dz);
   const radius = cylinder.radius;
-  const minX = target.x - 0.5; const maxX = target.x + 0.5;
-  const minY = target.y - 0.5; const maxY = target.y + 0.5;
+  // VR Boxing widens the target by the glove's reach (target.halfSize); webcam keeps 0.5.
+  const half = typeof target.halfSize === "number" && Number.isFinite(target.halfSize) && target.halfSize > 0 ? target.halfSize : 0.5;
+  const minX = target.x - half; const maxX = target.x + half;
+  const minY = target.y - half; const maxY = target.y + half;
   if (![minX, maxX, minY, maxY, z, length, radius, radius * radius].every(Number.isFinite)) throw new TypeError("boxing_target_geometry_nonfinite");
   const axis = cylinder.axis;
   // For each XY point on the target plane, compute its axial coordinate
