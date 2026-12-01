@@ -125,6 +125,19 @@ Exports are exact `aerobeat/prototype_profile_bundle` v1 records. Profile `conte
 
 `configureContent` and `applyFutureContent` accept optional exact `{comboBonusPerHit, hitPoints, missPenalty}` scoring settings. Locked defaults preserve one point per hit and zero miss penalty. Finite fractional prototype scores remain JSON-safe. Every partition includes the complete profile hash, immutable settings, and deterministic settings identity. Paused swaps retain each preserved event's original profile and settings; replacements use the selected profile.
 
+## Athlete rating and difficulty controller
+
+`src/athlete-rating.js` is a pure module (no I/O, no clock, no randomness) shared by the game and, later, the server. It implements plan `aerobeat-web-assembly/.plans/2026-12-01-athlete-score.md` sections 1, 2 and 4. Ratings are in chart stars (Easy 2 to ExpertPlus 6).
+
+- `expectedHitRate(R, D)`: logistic curve with 85% at `R = D`.
+- `sectionResult(judgements)`: great 1, good/almost 0.75, miss/bomb/wall 0, `ignored` skipped; `null` below 6 notes.
+- `newRating()`, `updateRating(rating, {stars, notes, s}, {sessionMinutes})`, `inflateIdle(rating, days)`, `targetLevel(R)`.
+- `blendScore(ratings, playSeconds30d, {mostRecentKey?})` and `athleteScore(R)`: the 0..100 athlete score.
+- `songSummary(sections)`: accuracy (0..100) and note-weighted average stars.
+- `createDifficultyController({rating, sessionMinutesAtStart, firstSongOfSession, sessionBestByLevel?})`: feed judgements with `recordJudgement`, call `decide({bar, songSeconds})` at every 4-bar boundary (multiples of 8 close a section) for `{level, reason}`, and `finishSong(songSeconds)` for accuracy, average stars and the new rating.
+
+Two constants differ from the plan, both tuned by the simulated athletes in `scripts/validate-athlete-rating.js`: doubt shrinks 2% per section (plan: 7%), and while doubt is above its 0.25 floor the step-up target is `floor(R + σ − 0.25)` instead of `floor(R)`. With the plan values, athletes at 4.0 and 5.8 stars needed 10–35 songs to converge because their doubt settled before they were served charts near their skill.
+
 ## Lifecycle and Safety
 
 The state machine follows the public session states: `idle -> calibrating -> countdown -> playing`, with manual/tracking pauses, completion, and destruction. Initial play requires a valid calibration. The input service's calibrated `countdown` readiness (and the additive `ready` state) are both accepted as safe-to-count-down. Sustained tracking/no-frame loss is reported as `gameplayPaused`/`freshCalibrationRequired`; gameplay immediately clears current evidence, cancels the countdown, freezes progress, latches the invalidated calibration ID, and enters `paused_tracking`. The invalidated ID cannot resume gameplay even if a later caller clears its upstream flag; a different fresh calibrated generation automatically starts a tracking-resume countdown.

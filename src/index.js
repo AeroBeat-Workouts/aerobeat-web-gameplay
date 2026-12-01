@@ -7,6 +7,7 @@ export { authoredDirectionCone, createFlowColliderSettings, defaultFlowColliderS
 export { boxingAuthoredDirection, boxingColliderReachRowForPlacement, boxingColliderReachBounds, boxingColliderSettingsIdentity, boxingColliderTargetCenter, boxerRowForPlacement, boxingGuardCountModes, BOXING_COLLIDER_SETUP_KEYS, createBoxingColliderSettings, defaultBoxingColliderSettings, defaultGuardGestureConfig, GUARD_DEFAULT_MAX_WRIST_NOSE_DISTANCE, GUARD_DEFAULT_MAX_WRIST_SEPARATION_X, GUARD_DEFAULT_MAX_WRIST_SEPARATION_Y, guardGestureFromEvidence, guardGestureSatisfied, isBoxingColliderSetup, measuredGuardAnchor, matchesBoxingAuthoredDirection, normalizeReachAndGuardMode } from "./boxing-collider-collision.js";
 export { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, kneePadRadiusWu } from "./knee-collider-collision.js";
 export { effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, equipmentPoseContractsCommit, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget } from "./equipment-pose-collision.js";
+export { athleteRatingConstants, athleteRatingKeys, athleteScore, blendScore, createDifficultyController, expectedHitRate, inflateIdle, newRating, sectionResult, songSummary, targetLevel, updateRating } from "./athlete-rating.js";
 export { canonicalPrototypeProfileJson, createAeroPrototypeProfileRegistry, sha256PrototypeProfileHex } from "./prototype-profile-registry.js";
 
 /** @type {"aero.gameplay"} */
