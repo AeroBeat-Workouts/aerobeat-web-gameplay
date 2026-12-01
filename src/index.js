@@ -8,6 +8,7 @@ export { boxingAuthoredDirection, boxingColliderReachRowForPlacement, boxingColl
 export { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, kneePadRadiusWu } from "./knee-collider-collision.js";
 export { effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, equipmentPoseContractsCommit, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget } from "./equipment-pose-collision.js";
 export { athleteRatingConstants, athleteRatingKeys, athleteScore, blendScore, createDifficultyController, expectedHitRate, inflateIdle, newRating, sectionResult, songSummary, targetLevel, updateRating } from "./athlete-rating.js";
+export { chartSeamEventType, chartSeamGridToleranceMs, chartSeamRules, findChartSeam, renameSplicedEvent, spliceChartEvents } from "./chart-seam.js";
 export { canonicalPrototypeProfileJson, createAeroPrototypeProfileRegistry, sha256PrototypeProfileHex } from "./prototype-profile-registry.js";
 
 /** @type {"aero.gameplay"} */
@@ -32,6 +33,7 @@ export const aeroGameplaySessionCapabilities = Object.freeze({
   colliderBoxing: true,
   kneeColliderBoxing: true,
   futureVariantSwap: true,
+  liveChartSwap: true,
   diagnosticShadows: true,
   prototypeProfileRegistry: true,
   deterministicProfileBundles: true,

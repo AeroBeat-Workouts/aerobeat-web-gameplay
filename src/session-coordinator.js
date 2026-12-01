@@ -17,6 +17,7 @@ import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometr
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
 import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
 import { boxingColliderSettingsIdentity, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
+import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, measuredKneeSample } from "./knee-collider-collision.js";
 import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, resolvePoseAnchorAt } from "./equipment-pose-collision.js";
 import {
@@ -121,6 +122,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let events = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
   let contentGeneration = 0;
   let eventTruth = new WeakMap();
+  /** Live chart swaps score into the song's starting chart partition so score and combo carry over. */
+  let liveSwapScoreVariant = /** @type {DataRecord | null} */ (null);
+  /** @type {DataRecord[]} */
+  const chartSwaps = [];
   let shadowVariants = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
   let calibrationId = null;
   let safetyReady = false;
@@ -230,6 +235,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     seekTo,
     seekAndPlay,
     applyFutureContent,
+    applyLiveChartSwap,
     setActiveEventIds,
     setLeaseSnapshot,
     stop,
@@ -680,6 +686,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // re-resolve the full beat content for the new mode. Same-mode variant swaps
     // (difficulty/modifier changes) still preserve past/judged/active events.
     const modeChanged = variant !== null && (variant.mode !== nextVariant.mode || isBoxingColliderRuleset(variant.rulesetId) && isBoxingColliderRuleset(nextVariant.rulesetId) && variant.rulesetId !== nextVariant.rulesetId);
+    // A paused swap starts a fresh partition for its new events, as before live swaps existed.
+    liveSwapScoreVariant = null;
     const preserve = new Map(events.filter((event) => shouldPreserveEvent(event) && (!modeChanged || event.variantId === nextVariant.variantId)).map((event) => [String(event.eventId), event]));
     const lineage = new Set([...preserve.values()].flatMap((event) => lineageIds(event)));
     const merged = [...preserve.values()];
@@ -718,6 +726,91 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     kneeColliderSettings = nextKneeColliderSettings;
     obstaclesEnabled = nextObstaclesEnabled;
     shadowVariants = nextShadowVariants;
+    generation += 1;
+    publish(null);
+    return snapshot;
+  }
+
+  /**
+   * Live difficulty swap to a sibling chart of the same song and mode while the
+   * run continues (athlete-score plan section 3). Events before `switchAtMs`
+   * stay exactly as they are, with their judgements, score and combo; the new
+   * chart supplies every event at or after it. The new chart's events score into
+   * the song's starting score partition, so score and combo carry over.
+   *
+   * Refused unless: the session is playing or paused; the new variant has the
+   * same mode, ruleset and modifiers; any supplied collider/scoring settings are
+   * identical to the run's; `switchAtMs` is at least one `spawnLeadMs` ahead of
+   * the current timeline (no new-chart object would have to appear late); and
+   * no judged or active event sits at or after `switchAtMs`.
+   *
+   * `resolvedEvents` may be the new chart alone or the content runtime's spliced
+   * list: entries of other variants must be events this session already keeps
+   * before `switchAtMs`, and are ignored. Incoming IDs that collide with a kept
+   * ID are renamed `${eventId}~${chartId}` (the content runtime does the same).
+   * Unlike the paused swap, lineage (`sourceEventIds`) is not de-duplicated:
+   * sibling Boxing charts share source note IDs, and dropping them would lose
+   * new-chart targets.
+   *
+   * The coordinator owns no spawn timing; the caller keeps the starting chart's
+   * spawn distance for the whole song and passes its lead as `spawnLeadMs`.
+   *
+   * @param {{packageId: string, selectedVariant: unknown, resolvedEvents: readonly unknown[], switchAtMs: number, spawnLeadMs: number, flowColliderSettings?: unknown, boxingColliderSettings?: unknown, kneeColliderSettings?: unknown, scoringSettings?: unknown, profileIdentity?: unknown}} configuration
+   */
+  function applyLiveChartSwap(configuration) {
+    assertConfigured();
+    if (state !== "playing" && state !== "paused_manual" && state !== "paused_tracking") throw gameplayError("live_chart_swap_not_running", "Live chart swaps require a playing or paused run");
+    const source = requireRecord(configuration, "content_configuration_invalid", 1500000);
+    const nextPackageId = requireString(source.packageId, "content_package_invalid");
+    const switchAtMs = Number(source.switchAtMs);
+    const spawnLeadMs = Number(source.spawnLeadMs);
+    if (typeof source.switchAtMs !== "number" || !Number.isFinite(switchAtMs) || switchAtMs < 0) throw gameplayError("live_chart_swap_invalid", "switchAtMs must be a finite nonnegative timeline position");
+    if (typeof source.spawnLeadMs !== "number" || !Number.isFinite(spawnLeadMs) || spawnLeadMs <= 0) throw gameplayError("live_chart_swap_invalid", "spawnLeadMs must be finite and positive");
+    if (switchAtMs < timelinePositionMs + spawnLeadMs) throw gameplayError("live_chart_swap_inside_lead_window", "The switch point must be at least one spawn lead time ahead of the timeline");
+    const current = /** @type {DataRecord} */ (variant);
+    const nextVariant = normalizeVariant(source.selectedVariant);
+    if (nextVariant.variantId === current.variantId) throw gameplayError("live_chart_swap_same_chart", "Live chart swaps need a different sibling chart");
+    if (nextVariant.mode !== current.mode || nextVariant.rulesetId !== current.rulesetId || nextVariant.recipeId !== current.recipeId || canonicalIds(nextVariant.modifierIds) !== canonicalIds(current.modifierIds)) throw gameplayError("live_chart_swap_variant_mismatch", "Live chart swaps keep the mode, ruleset and modifiers of the run");
+    const settingsMismatch =
+      (source.profileIdentity !== undefined && JSON.stringify(normalizeProfile(source.profileIdentity)) !== JSON.stringify(profileIdentity)) ||
+      (source.scoringSettings !== undefined && scoreSettingsIdentity(normalizeScoringSettings(source.scoringSettings)) !== scoreSettingsIdentity(scoringSettings)) ||
+      (source.flowColliderSettings !== undefined && current.rulesetId === FLOW_COLLIDER_RULESET && flowColliderSettingsIdentity(normalizeFlowColliderSettings(source.flowColliderSettings, nextVariant)) !== flowColliderSettingsIdentity(flowColliderSettings)) ||
+      (source.boxingColliderSettings !== undefined && isBoxingColliderRuleset(current.rulesetId) && boxingColliderSettingsIdentity(normalizeBoxingColliderSettings(source.boxingColliderSettings, nextVariant)) !== boxingColliderSettingsIdentity(boxingColliderSettings)) ||
+      (source.kneeColliderSettings !== undefined && current.rulesetId === BOXING_KNEE_RULESET && kneeColliderSettingsIdentity(normalizeKneeColliderSettings(source.kneeColliderSettings, nextVariant)) !== kneeColliderSettingsIdentity(kneeColliderSettings));
+    if (settingsMismatch) throw gameplayError("live_chart_swap_settings_mismatch", "Live chart swaps require identical profile, scoring and collider settings");
+    const retained = events.filter((event) => Number(event.centerTimestampMs) < switchAtMs);
+    const retainedIds = new Set(retained.map((event) => String(event.eventId)));
+    if ([...judgedIds, ...activeIds].some((id) => !retainedIds.has(id))) throw gameplayError("live_chart_swap_events_in_flight", "Judged or active events lie at or after the switch point");
+    if (!Array.isArray(source.resolvedEvents)) throw gameplayError("content_events_invalid", "Resolved events must be a bounded array");
+    const own = [];
+    for (const entry of source.resolvedEvents) {
+      const record = requireRecord(entry, "content_event_invalid");
+      if (record.variantId === undefined || record.variantId === nextVariant.variantId) { own.push(entry); continue; }
+      if (!retainedIds.has(String(record.eventId))) throw gameplayError("live_chart_swap_events_mismatch", "Foreign events must be events this run keeps before the switch point");
+    }
+    const future = normalizeEvents(own, nextVariant).filter((event) => Number(event.centerTimestampMs) >= switchAtMs);
+    const takenIds = new Set([...retainedIds, ...future.map((event) => String(event.eventId))]);
+    const incoming = future.map((event) => retainedIds.has(String(event.eventId)) ? renameSplicedEvent(event, takenIds) : event);
+    const merged = [...retained, ...incoming];
+    if (merged.length > 100000) throw gameplayError("content_events_invalid", "Live chart swap exceeds the event limit");
+    if (new Set(merged.map((event) => String(event.eventId))).size !== merged.length) throw gameplayError("event_id_duplicate", "Spliced event IDs must be unique");
+    merged.sort(eventOrder);
+    const scoreVariant = liveSwapScoreVariant ?? current;
+    const nextContentGeneration = contentGeneration + 1;
+    const nextEventTruth = new WeakMap();
+    for (const event of retained) {
+      const truth = eventTruth.get(event);
+      if (!truth) throw gameplayError("event_truth_missing", "Kept events require immutable content-generation truth");
+      nextEventTruth.set(event, truth);
+    }
+    const incomingTruth = Object.freeze({ ...makeEventTruth(nextPackageId, nextContentGeneration, nextVariant, profileIdentity, scoringSettings, flowColliderSettings, boxingColliderSettings, kneeColliderSettings), scoreVariant });
+    for (const event of incoming) nextEventTruth.set(event, incomingTruth);
+    chartSwaps.push(Object.freeze({ switchAtMs, timelinePositionMs, fromChartId: current.chartId, toChartId: nextVariant.chartId, toPackageId: nextPackageId, keptEvents: retained.length, incomingEvents: incoming.length }));
+    events = Object.freeze(merged);
+    liveSwapScoreVariant = scoreVariant;
+    variant = nextVariant;
+    contentGeneration = nextContentGeneration;
+    eventTruth = nextEventTruth;
     generation += 1;
     publish(null);
     return snapshot;
@@ -1436,7 +1529,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function applyObstacleConsequence() {
     if (!variant) return;
     if (variant.rulesetId === FLOW_COLLIDER_RULESET) { pendingHazardBreak = true; pendingObstacleContacts += 1; return; }
-    const current = scorePartition(variant, profileIdentity, scoringSettings); const next = { ...current, combo: 0, obstacleContacts: Number(current.obstacleContacts ?? 0) + 1 };
+    const current = scorePartition(liveSwapScoreVariant ?? variant, profileIdentity, scoringSettings); const next = { ...current, combo: 0, obstacleContacts: Number(current.obstacleContacts ?? 0) + 1 };
     partitions.set(String(current.partitionId), Object.freeze(next));
   }
 
@@ -1717,7 +1810,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function applyPendingColliderHazards() {
     if (!pendingHazardBreak || !variant) return;
-    const current = scorePartition(variant, profileIdentity, scoringSettings);
+    const current = scorePartition(liveSwapScoreVariant ?? variant, profileIdentity, scoringSettings);
     partitions.set(String(current.partitionId), Object.freeze({ ...current, combo: 0, bombContacts: Number(current.bombContacts ?? 0) + pendingBombContacts, obstacleContacts: Number(current.obstacleContacts ?? 0) + pendingObstacleContacts }));
     pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0;
   }
@@ -2030,8 +2123,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       pendingFlowNearIds.delete(String(event.eventId));
       rejectedFlowDirectionIds.delete(String(event.eventId));
       if (hitDepthHalf !== null) hitDepthHalfByEventId.set(String(event.eventId), hitDepthHalf);
-      if (isBoxingColliderRuleset(eventVariant.rulesetId)) updateScore(tier, eventVariant, eventProfile, scoringSettingsForEvent(event));
-      else updateScore(tier, eventVariant, eventProfile, scoringSettingsForEvent(event), flowColliderSettingsForEvent(event));
+      const scoreVariant = /** @type {DataRecord} */ (truthForEvent(event).scoreVariant ?? eventVariant);
+      if (isBoxingColliderRuleset(eventVariant.rulesetId)) updateScore(tier, scoreVariant, eventProfile, scoringSettingsForEvent(event));
+      else updateScore(tier, scoreVariant, eventProfile, scoringSettingsForEvent(event), flowColliderSettingsForEvent(event));
     }
   }
 
@@ -2121,11 +2215,12 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // 0.0.61 (chgy): per-wrist PRE-push wrist-history for saber orientation.
       // Retained at the top level for authored-direction diagnostics only.
       saberWristHistory: Object.freeze({ left_wrist: exposedLeftWristHistory, right_wrist: exposedRightWristHistory }),
-      scorePartitions: Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))), error
+      scorePartitions: Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))), chartSwaps: Object.freeze([...chartSwaps]), error
     });
   }
 
   function clearRunTruth() {
+    liveSwapScoreVariant = null; chartSwaps.length = 0;
     judgedIds.clear(); pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); judgements.length = 0; shadowJudgements.length = 0; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); obstacleStates.clear(); obstacleOutcomes.length = 0; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; clearColliderSamples(); lastKneeFrame = null; leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs);
   }
 
@@ -2587,6 +2682,8 @@ function expectedAction(event) { return typeof event.type === "string" ? event.t
 function eventCategory(event) { const action = expectedAction(event); return PUNCH_ACTIONS.includes(action) ? "punch" : action === "guard" ? "guard" : "checkpoint"; }
 /** @param {DataRecord} event */
 function lineageIds(event) { return Array.isArray(event.sourceEventIds) ? event.sourceEventIds.filter((entry) => typeof entry === "string") : []; }
+/** @param {unknown} ids */
+function canonicalIds(ids) { return Array.isArray(ids) ? [...ids].map(String).sort(compareCodePoints).join(",") : ""; }
 /** @param {DataRecord} left @param {DataRecord} right */
 function eventOrder(left, right) { return Number(left.centerTimestampMs) - Number(right.centerTimestampMs) || compareCodePoints(String(left.eventId), String(right.eventId)); }
 /** @param {unknown} value @param {string} code */
