@@ -104,7 +104,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
   let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. */
-  const xrBoxingTargetHalfSizeWu = 0.65, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45;
+  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45;
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
@@ -1049,13 +1049,21 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function frameReprojector() { return sessionInputKind === "xr" ? undefined : reprojectEquipmentPose; }
 
   /**
-   * VR Boxing punch check (input "xr" only). At first contact the glove must move at least
-   * xrPunchMinSpeedWuPerS (~1.2 m/s at a 0.4 m cell) and mostly along the punch: forward (-Z) for
+   * VR Boxing punch check (input "xr" only). Around a contact the glove must move at least
+   * xrPunchMinSpeedWuPerS (~1.1 m/s at a 0.38 m cell) and mostly along the punch: forward (-Z) for
    * straights, inward across the body for hooks, upward for uppercuts. Velocity is taken over
-   * +/-40 ms of the measured 3D pose history.
+   * +/-40 ms of the measured 3D pose history, at the contact or up to xrPunchLookbackMs before it:
+   * a hook or uppercut that reaches the target late in its arc is already braking there (Quest
+   * playtest: hooks never connected), but it was a fast, well-aimed punch just before. A glove held
+   * still in the target never qualifies.
    * @param {string} action @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} contactMs
    */
   function xrPunchQualifies(action, history, contactMs) {
+    for (let back = 0; back <= xrPunchLookbackMs; back += 40) if (xrPunchQualifiesAt(action, history, contactMs - back)) return true;
+    return false;
+  }
+  /** @param {string} action @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} contactMs */
+  function xrPunchQualifiesAt(action, history, contactMs) {
     if (history.length < 2) return false;
     const from = Math.max(history[0].t, contactMs - 40), to = Math.min(history[history.length - 1].t, contactMs + 40);
     if (!(to > from)) return false;
@@ -1876,7 +1884,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const current = hand === "right" ? right : left;
         if (current === null || (hand === "left" ? seedLeftOnly : seedRightOnly)) continue;
         const placement = Number(event.spatialTarget.targetCell);
-        const target = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(placement, /** @type {"straight"|"hook"|"uppercut"} */ (action.slice(0, action.indexOf("_"))), reach), ...(sessionInputKind === "xr" ? { halfSize: xrBoxingTargetHalfSizeWu } : {}) });
+        const target = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(placement, /** @type {"straight"|"hook"|"uppercut"} */ (action.slice(0, action.indexOf("_"))), reach), ...(sessionInputKind === "xr" ? { halfSize: xrBoxingTargetHalfSizeWu, halfDepth: xrBoxingTargetHalfDepthWu } : {}) });
         // Swept test: the shared flat-ended glove cylinder intersects the
         // authored XY note rectangle at its moving song-time Z. Depth controls
         // cylinder length only; the timing window is independent.
@@ -1884,11 +1892,11 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event);
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : undefined);
 
         if (swept === null) continue;
-        // VR: a real punch, not a held hand: glove speed and travel direction at contact.
-        if (sessionInputKind === "xr") { if (!xrPunchQualifies(action, poseHistory, swept.firstContactMs)) continue; candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf }); continue; }
+        // VR: the swept test already required a real punch (not a held hand) at the contact it returns.
+        if (sessionInputKind === "xr") { candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf }); continue; }
         const directionSamples = directionSamplesAtContact(poseHistory, swept.firstContactMs, current);
         if (!matchesBoxingAuthoredDirection(action, directionSamples.first, directionSamples.second, boxingColliderSettings.enforceAuthoredDirection === true, Number(boxingColliderSettings.directionToleranceDegrees))) continue;
         candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf });

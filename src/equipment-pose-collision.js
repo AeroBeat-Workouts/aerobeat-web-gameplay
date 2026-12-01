@@ -109,6 +109,20 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   const radius = cylinder.radius;
   // VR Boxing widens the target by the glove's reach (target.halfSize); webcam keeps 0.5.
   const half = typeof target.halfSize === "number" && Number.isFinite(target.halfSize) && target.halfSize > 0 ? target.halfSize : 0.5;
+  // VR Boxing targets have depth (target.halfDepth): a solid box around the note's moving Z, so a
+  // hook or uppercut that crosses the lane a little short of the hit plane still meets it on time.
+  // The webcam note stays a zero-thickness rectangle.
+  const halfDepth = typeof target.halfDepth === "number" && Number.isFinite(target.halfDepth) && target.halfDepth > 0 ? target.halfDepth : 0;
+  if (halfDepth > 0) {
+    const low = z - halfDepth, high = z + halfDepth;
+    if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
+    // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
+    const planes = new Set([z, Math.max(low, Math.min(high, cylinder.start.z)), Math.max(low, Math.min(high, cylinder.end.z))]);
+    for (let step = 0; step <= 8; step += 1) planes.add(low + (high - low) * step / 8);
+    const face = { x: target.x, y: target.y, halfSize: half };
+    for (const plane of planes) if (cylinderContactsNoteRectangle(cylinder, face, plane)) return true;
+    return false;
+  }
   const minX = target.x - half; const maxX = target.x + half;
   const minY = target.y - half; const maxY = target.y + half;
   if (![minX, maxX, minY, maxY, z, length, radius, radius * radius].every(Number.isFinite)) throw new TypeError("boxing_target_geometry_nonfinite");
@@ -507,8 +521,10 @@ function saberNearCell(capsule, box, margin) {
  * @param {number | null} [afterWindowMs] Play note deadline; null uses the base window.
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
  * @param {object} [memoOwner] Stable per-note identity (the scored event); enables the VR contact-free segment memo.
+ * @param {(contactMs: number) => boolean} [qualifiesHit] VR only: a contact counts only where this accepts it
+ *   (a real punch at that moment); later contacts in the window are still tried.
  */
-export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, memoOwner) {
+export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, memoOwner, qualifiesHit) {
   if (volume.scale === 0 || history.length === 0) return null;
   const center = Number(target.centerTimestampMs);
   const windowStart = center - timingWindowMs;
@@ -518,8 +534,8 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
   // VR (no reprojector): a frozen segment's samples are pure geometry for this note, so a segment
   // that never touched it is skipped on later frames while its previous/next entries are unchanged
   // (they fix every interpolated pose inside it). The newest segment is always retested.
-  const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? contactFreeSegments(memoOwner, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${windowStart}|${windowEnd}|${timingWindowMs}|${volumeKey(volume)}`) : null;
-  /** @type {Map<object, number>} */ const segmentIndex = new Map();
+  const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? contactFreeSegments(memoOwner, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${target.halfDepth}|${Boolean(qualifiesHit)}|${windowStart}|${windowEnd}|${timingWindowMs}|${volumeKey(volume)}`) : null;
+  /** @type {Map<object, number>} */ const segmentIndex = new Map(); /** @type {Set<object>} */ const touched = new Set();
   for (const t of overlapSampleTimes(history, windowStart, windowEnd, center)) {
     let segment = null;
     if (memo) {
@@ -531,9 +547,12 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
       }
     }
     const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-    if (boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
+    if (!boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) continue;
+    // A rejected contact's verdict depends on later samples (punch velocity): never memoize its segment.
+    if (qualifiesHit && !qualifiesHit(t)) { if (segment) touched.add(segment); continue; }
+    return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
   }
-  if (memo) for (const [segment, index] of segmentIndex) if (index < history.length - 2) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
+  if (memo) for (const [segment, index] of segmentIndex) if (index < history.length - 2 && !touched.has(segment)) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
   return null;
 }
 /** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
