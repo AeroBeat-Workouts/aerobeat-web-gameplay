@@ -14,6 +14,7 @@ import {
   flowColliderSettingsBounds,
   isContinuousColliderSegment,
   matchesAuthoredDirection,
+  MINIMUM_SABER_DIRECTION_TRAVEL,
   targetCenterForPlacement
 } from "./flow-collider-collision.js";
 import { gloveGeometry } from "@aerobeat/web-contracts/equipment-contracts";
@@ -156,9 +157,9 @@ export function boxerRowForPlacement(placement) {
 
 /**
  * Resolve the authored direction name for direction-enforced Boxing punch
- * families. Uppercuts are always "up"; hooks are horizontal toward the center
- * (left hook to the right, right hook to the left), mirroring the converter
- * spatialTarget. Straights are ALWAYS overlap-only and resolve to undefined.
+ * families. Uppercuts are always "up"; hooks swing toward the body midline
+ * (left hook to the right, right hook to the left) onto a target on the
+ * punching hand's own side (0.1.1), mirroring the converter spatialTarget. Straights are ALWAYS overlap-only and resolve to undefined.
  *
  * @param {string} action
  * @returns {"up" | "left" | "right" | undefined}
@@ -280,7 +281,24 @@ export function matchesBoxingAuthoredDirection(action, first, second, enforceAut
   const direction = boxingAuthoredDirection(action);
   if (direction === undefined) return true;
   if (enforceAuthoredDirection !== true) return true;
+  if (direction === "left" || direction === "right") return hookSwingsInward(direction, first, second);
   return matchesAuthoredDirection(direction, first, second, directionToleranceDegrees);
+}
+
+/**
+ * 0.1.1 (m5ix.23, ShadowBoxr): hook targets sit on the punching hand's own side, so a hook is
+ * judged by swing direction only: the glove's inward component (toward the body midline: +X for
+ * the left hand, -X for the right) must be at least this share of its motion (about a +/-66 degree
+ * cone). Forward or vertical motion inside the cone is fine; there is no start-cell requirement.
+ */
+export const boxingHookInwardShare = 0.4;
+
+/** @param {"left" | "right"} direction @param {Readonly<{songTimeMs:number,measurementTimestampMs:number,sourceFrameId:string,sourceIdentity:string,calibrationId:string,sx:number,sy:number}> | null} first @param {Readonly<{songTimeMs:number,measurementTimestampMs:number,sourceFrameId:string,sourceIdentity:string,calibrationId:string,sx:number,sy:number}>} second */
+function hookSwingsInward(direction, first, second) {
+  if (first === null || !isContinuousColliderSegment(first, second)) return false;
+  const dx = second.sx - first.sx, dy = second.sy - first.sy, length = Math.hypot(dx, dy);
+  if (length < MINIMUM_SABER_DIRECTION_TRAVEL) return false;
+  return (direction === "right" ? dx : -dx) >= boxingHookInwardShare * length;
 }
 
 /**

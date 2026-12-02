@@ -19,7 +19,8 @@ const span = (beat, endBeat, type) => ev(beat, type, { intervalEndTimestampMs: m
 const authored = (beat, type) => Object.freeze({ eventId: `a${++seq}`, chartId: "c2", centerTimestampMs: ms(beat), authoredBeat: Object.freeze({ type, start: beat, eventId: `a${seq}` }) });
 
 assert.equal(chartSeamRules.flowGapMs, 250);
-assert.equal(chartSeamRules.boxingGapMs, 360);
+assert.equal(chartSeamRules.boxingGapMs, 250);
+assert.equal(chartSeamRules.boxingSameHandGapMs, 400);
 assert.equal(chartSeamRules.slideBeats, 8);
 
 // 1. Clean boundary: old notes end well before, new notes start well after.
@@ -82,10 +83,12 @@ assert.equal(chartSeamRules.slideBeats, 8);
   assert.equal(wallStartingAtT?.beat, 32, "a new wall that starts on T does not cross it");
 }
 
-// 6. Boxing: 360 ms gap, punches/guards/knees are points, squats/weaves are spans.
+// 6. Boxing (0.1.1): 250 ms gap like the converter's chart floor; punches/guards/knees are points, squats/weaves are spans.
 {
   const pass250 = findChartSeam({ oldEvents: [ev(31.5, "straight_left")], newEvents: [ev(32, "straight_right")], timing, boundaryBeat: 32, mode: "boxing" });
-  assert.equal(pass250?.beat, 32.5, "250 ms is too short for Boxing (needs 360 ms)");
+  assert.equal(pass250?.beat, 32, "250 ms between opposite hands is enough for Boxing");
+  const tooShort = findChartSeam({ oldEvents: [ev(31.75, "straight_left")], newEvents: [ev(32, "straight_right"), ev(34, "straight_left")], timing, boundaryBeat: 32, mode: "boxing" });
+  assert.equal(tooShort?.beat, 32.5, "125 ms is too short for Boxing; T slides");
   const ok = findChartSeam({ oldEvents: [ev(31, "hook_left")], newEvents: [ev(32, "hook_right")], timing, boundaryBeat: 32, mode: "boxing" });
   assert.equal(ok?.beat, 32);
   const squat = findChartSeam({ oldEvents: [span(31, 33, "squat")], newEvents: [ev(34, "guard")], timing, boundaryBeat: 32, mode: "boxing" });

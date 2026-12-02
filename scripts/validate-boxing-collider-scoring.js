@@ -318,6 +318,13 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   assert.equal(matchesBoxingAuthoredDirection("hook_left", seg(-1, 0).prior, seg(-1, 0).current, true, 45), false, "left hook away rejected");
   assert.equal(matchesBoxingAuthoredDirection("hook_right", seg(-1, 0).prior, seg(-1, 0).current, true, 45), true, "right hook toward center (left) accepted");
   assert.equal(matchesBoxingAuthoredDirection("hook_right", seg(1, 0).prior, seg(1, 0).current, true, 45), false, "right hook away rejected");
+  // 0.1.1 (m5ix.23): hooks are direction-only with an inward share of 0.4 (about a +/-66 degree cone),
+  // independent of the 45 degree setting; a mostly vertical swing is not a hook.
+  assert.equal(matchesBoxingAuthoredDirection("hook_left", seg(0.5, 1).prior, seg(0.5, 1).current, true, 45), true, "left hook 63 degrees off horizontal (share 0.447) accepted");
+  assert.equal(matchesBoxingAuthoredDirection("hook_right", seg(-0.5, -1).prior, seg(-0.5, -1).current, true, 45), true, "right hook inward + down within the 0.4 cone");
+  assert.equal(matchesBoxingAuthoredDirection("hook_left", seg(0.4, 1).prior, seg(0.4, 1).current, true, 45), false, "left hook 68 degrees off horizontal (share 0.371) rejected");
+  assert.equal(matchesBoxingAuthoredDirection("hook_left", seg(0, 1).prior, seg(0, 1).current, true, 45), false, "vertical swing is not a hook");
+  assert.equal(matchesBoxingAuthoredDirection("hook_left", seg(0.01, 0).prior, seg(0.01, 0).current, true, 45), false, "a near-still glove is not a hook");
   // Boundary inclusivity: exactly 45 degrees passes; slightly beyond fails (cosine + epsilon comparison).
   assert.equal(matchesBoxingAuthoredDirection("uppercut_right", seg(1, 1).prior, seg(1, 1).current, true, 45), true, "exactly 45 degrees inclusive");
   assert.equal(matchesBoxingAuthoredDirection("uppercut_right", seg(1.001, 1).prior, seg(1.001, 1).current, true, 45), false, "just beyond 45 rejected");

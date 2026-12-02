@@ -12,10 +12,12 @@
  *
  * - no wall, arc or chain of either chart crosses T;
  * - the spliced stream (old-chart notes and bombs before T, new-chart ones from
- *   T on) has a gap of at least 250 ms across T (Boxing: 360 ms; Boxing points
- *   are punches, guards and knees);
- * - Boxing: the first new punch of a hand is at least 360 ms after the last old
- *   punch of the same hand (a guard uses both hands).
+ *   T on) has a gap of at least 250 ms across T (Boxing too since 0.1.1; Boxing
+ *   points are punches, guards and knees);
+ * - Boxing: the first new punch of a hand is at least 400 ms after the last old
+ *   punch of the same hand (a guard uses both hands). These match the converter's
+ *   0.1.1 chart floors (content-authoring colliderPunchMinGapMs /
+ *   colliderSameHandPunchMinGapMs), so a seam never makes a denser stream than a chart.
  *
  * Pure module: no I/O and no clock. Times are timeline milliseconds, the same
  * `centerTimestampMs` / `intervalEndTimestampMs` the content runtime resolves.
@@ -38,8 +40,8 @@
 /** Seam rule constants (plan section 3, measured in slice 0). */
 export const chartSeamRules = Object.freeze({
   flowGapMs: 250,
-  boxingGapMs: 360,
-  boxingSameHandGapMs: 360,
+  boxingGapMs: 250,
+  boxingSameHandGapMs: 400,
   slideBeats: 8,
   slideStepBeats: 0.5
 });

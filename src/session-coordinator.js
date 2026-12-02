@@ -16,7 +16,7 @@ import {
 import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometry, maximumObstaclesPerChart } from "@aerobeat/web-contracts/obstacle-contracts";
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
 import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
-import { boxingColliderSettingsIdentity, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
+import { boxingColliderSettingsIdentity, boxingHookInwardShare, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, measuredKneeSample } from "./knee-collider-collision.js";
 import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, resolvePoseAnchorAt } from "./equipment-pose-collision.js";
@@ -104,7 +104,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
   let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. */
-  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45;
+  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
@@ -1051,7 +1051,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /**
    * VR Boxing punch check (input "xr" only). Around a contact the glove must move at least
    * xrPunchMinSpeedWuPerS (~1.1 m/s at a 0.38 m cell) and mostly along the punch: forward (-Z) for
-   * straights, inward across the body for hooks, upward for uppercuts. Velocity is taken over
+   * straights, inward toward the body midline for hooks (share 0.4), upward for uppercuts. Velocity is taken over
    * +/-40 ms of the measured 3D pose history, at the contact or up to xrPunchLookbackMs before it:
    * a hook or uppercut that reaches the target late in its arc is already braking there (Quest
    * playtest: hooks never connected), but it was a fast, well-aimed punch just before. A glove held
@@ -1072,7 +1072,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (!(speed >= xrPunchMinSpeedWuPerS)) return false;
     const family = action.slice(0, action.indexOf("_")), side = action.endsWith("_left") ? "left" : "right";
     const along = family === "straight" ? -vz : family === "uppercut" ? vy : side === "left" ? vx : -vx;
-    return along >= xrPunchDirectionShare * speed;
+    // 0.1.1 (m5ix.23): hooks are judged by direction only (own-side target, no start cell): the
+    // inward component must reach boxingHookInwardShare (0.4) of the glove speed; forward motion is allowed.
+    return along >= (family === "hook" ? xrHookInwardShare : xrPunchDirectionShare) * speed;
   }
 
   function anchorDepthAccepted(z) { return sessionInputKind === "xr" ? Number.isFinite(z) && Math.abs(z) <= 4 : Math.abs(z) <= equipmentPoseAnchorEpsilonWu; }
@@ -2647,7 +2649,8 @@ function matchSpatial(event, action, evidence, input, diagnostics) {
     if (accepted.length > 0 && !accepted.includes(anchor.subcell)) diagnostics.push("wrong_subcell");
     else if (anchor.cell !== targetCell) diagnostics.push("wrong_cell");
     if (target.entryDirection !== undefined) {
-      const sourceCell = target.sourceCell === undefined ? null : requireGridCell(target.sourceCell, "spatial_target_invalid");
+      // -1 is the explicit "no start cell" sentinel (0.1.1 own-side hooks are direction-only).
+      const sourceCell = target.sourceCell === undefined || target.sourceCell === -1 ? null : requireGridCell(target.sourceCell, "spatial_target_invalid");
       const direction = cardinalDirectionName(target.entryDirection);
       if (!evidence.entries.some((entry) => entry.anchor === `${hand}_wrist` && entry.toCell === targetCell && (sourceCell === null || entry.fromCell === sourceCell) && entry.direction === direction)) diagnostics.push("wrong_direction");
     }
