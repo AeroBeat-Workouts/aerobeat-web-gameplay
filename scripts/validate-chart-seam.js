@@ -21,6 +21,7 @@ const authored = (beat, type) => Object.freeze({ eventId: `a${++seq}`, chartId: 
 assert.equal(chartSeamRules.flowGapMs, 250);
 assert.equal(chartSeamRules.boxingGapMs, 250);
 assert.equal(chartSeamRules.boxingSameHandGapMs, 400);
+assert.equal(chartSeamRules.boxingVrGapMs, 200);
 assert.equal(chartSeamRules.slideBeats, 8);
 
 // 1. Clean boundary: old notes end well before, new notes start well after.
@@ -89,6 +90,10 @@ assert.equal(chartSeamRules.slideBeats, 8);
   assert.equal(pass250?.beat, 32, "250 ms between opposite hands is enough for Boxing");
   const tooShort = findChartSeam({ oldEvents: [ev(31.75, "straight_left")], newEvents: [ev(32, "straight_right"), ev(34, "straight_left")], timing, boundaryBeat: 32, mode: "boxing" });
   assert.equal(tooShort?.beat, 32.5, "125 ms is too short for Boxing; T slides");
+  // 0.1.1 (m5ix.25): the VR chart's 200 ms floor; 200 ms passes in VR but not for the 250 ms webcam chart.
+  const at200 = { oldEvents: [ev(31.6, "straight_left")], newEvents: [ev(32, "straight_right"), ev(34, "straight_left")], timing, boundaryBeat: 32, mode: /** @type {const} */ ("boxing") };
+  assert.equal(findChartSeam({ ...at200, gapMs: chartSeamRules.boxingVrGapMs })?.beat, 32, "200 ms is enough for the VR chart");
+  assert.equal(findChartSeam(at200)?.beat, 32.5, "200 ms is too short for the webcam chart");
   const ok = findChartSeam({ oldEvents: [ev(31, "hook_left")], newEvents: [ev(32, "hook_right")], timing, boundaryBeat: 32, mode: "boxing" });
   assert.equal(ok?.beat, 32);
   const squat = findChartSeam({ oldEvents: [span(31, 33, "squat")], newEvents: [ev(34, "guard")], timing, boundaryBeat: 32, mode: "boxing" });

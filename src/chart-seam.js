@@ -41,6 +41,8 @@
 export const chartSeamRules = Object.freeze({
   flowGapMs: 250,
   boxingGapMs: 250,
+  /** VR controllers' Boxing chart (boxing_collider_vr_v1) is denser: pass it as `gapMs` for VR seams. */
+  boxingVrGapMs: 200,
   boxingSameHandGapMs: 400,
   slideBeats: 8,
   slideStepBeats: 0.5

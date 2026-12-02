@@ -51,8 +51,10 @@ const FLOW_GRID_RULESET = "flow_grid_v2";
 /** The 0.0.52 collider-scored boxing ruleset; beats are swept 2.5D contacts at reach rows. */
 const BOXING_COLLIDER_RULESET = "boxing_collider_v1";
 const BOXING_KNEE_RULESET = "boxing_collider_knee_v1";
+/** 0.1.1 (m5ix.25): the VR-controller collider chart (denser 200 ms floor); judged exactly like the no-knee chart. */
+const BOXING_VR_RULESET = "boxing_collider_vr_v1";
 /** @param {unknown} id */
-function isBoxingColliderRuleset(id) { return id === BOXING_COLLIDER_RULESET || id === BOXING_KNEE_RULESET; }
+function isBoxingColliderRuleset(id) { return id === BOXING_COLLIDER_RULESET || id === BOXING_KNEE_RULESET || id === BOXING_VR_RULESET; }
 
 /** @type {readonly string[]} */
 const CHECKPOINT_ACTIONS = Object.freeze(["guard", "squat", "weave_left", "weave_right"]);
