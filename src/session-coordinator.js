@@ -16,7 +16,7 @@ import {
 import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometry, maximumObstaclesPerChart } from "@aerobeat/web-contracts/obstacle-contracts";
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
 import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
-import { boxingColliderSettingsIdentity, boxingHookInwardShare, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
+import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInwardShare, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, measuredKneeSample } from "./knee-collider-collision.js";
 import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, resolvePoseAnchorAt } from "./equipment-pose-collision.js";
@@ -119,7 +119,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let boxingColliderSettings = /** @type {DataRecord} */ (defaultBoxingColliderSettings);
   let kneeColliderSettings = /** @type {DataRecord} */ (defaultKneeColliderSettings);
   /** Live presentation-aligned Boxer heights, separate from run-locked settings and authored events. */
-  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>}> | null} */ (null);
+  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number}> | null} */ (null);
   let lastKneeFrame = /** @type {Readonly<{sourceFrameId:string,measurementTimestampMs:number,calibrationId:string,sourceIdentity:string}> | null} */ (null);
   let events = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
   let contentGeneration = 0;
@@ -333,7 +333,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function setBoxingHeightTuning(value) {
     const record = requireRecord(value, "boxing_height_tuning_invalid");
-    if (Reflect.ownKeys(record).length !== 2 || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY and offsets only");
+    const hasSpacing = Object.hasOwn(record, "tierSpacingWorldUnits");
+    if (Reflect.ownKeys(record).length !== (hasSpacing ? 3 : 2) || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY, offsets and optional tierSpacingWorldUnits only");
+    const spacing = hasSpacing ? record.tierSpacingWorldUnits : 0;
+    if (typeof spacing !== "number" || !Number.isFinite(spacing) || spacing < 0 || spacing > 1) throw gameplayError("boxing_height_tuning_invalid", "Tier spacing must be finite world units in 0..1");
     const offsets = requireRecord(record.offsets, "boxing_height_tuning_invalid");
     const families = /** @type {const} */ (["straight", "hook", "uppercut", "guard", "knee"]);
     if (Reflect.ownKeys(offsets).length !== families.length || families.some((family) => !(family in offsets))) throw gameplayError("boxing_height_tuning_invalid", "Expected exactly five Boxing height offsets");
@@ -345,13 +348,13 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (typeof offset !== "number" || !Number.isFinite(offset) || offset < -4 || offset > 4 || !Number.isFinite(record.shoulderWorldY + offset)) throw gameplayError("boxing_height_tuning_invalid", "Boxing height offsets must be finite world units in -4..4");
       normalized[family] = Object.is(offset, -0) ? 0 : offset;
     }
-    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized) });
+    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized), ...(hasSpacing ? { tierSpacingWorldUnits: Object.is(spacing, -0) ? 0 : spacing } : {}) });
   }
 
   /** @param {number} placement @param {"straight"|"hook"|"uppercut"|"guard"|"knee"} family @param {Readonly<{topRowReachWU:number,bottomRowReachWU:number}>} reach */
   function boxingTargetCenter(placement, family, reach) {
     const center = boxingColliderTargetCenter(placement, reach);
-    return boxingHeightTuning === null ? center : Object.freeze({ x: center.x, y: boxingHeightTuning.shoulderWorldY + boxingHeightTuning.offsets[family] });
+    return boxingHeightTuning === null ? center : Object.freeze({ x: center.x, y: boxingTargetHeightWorldY(placement, family, boxingHeightTuning) });
   }
 
   /**

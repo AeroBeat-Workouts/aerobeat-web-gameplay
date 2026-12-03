@@ -14,7 +14,8 @@ import {
   matchesBoxingAuthoredDirection,
   boxerRowForPlacement,
   gloveBoxContactsBoxingTarget,
-  boxingColliderTargetCenter
+  boxingColliderTargetCenter,
+  boxingTargetHeightWorldY
 } from "../src/index.js";
 import { targetCenterForPlacement } from "../src/flow-collider-collision.js";
 import { resolvedGloveObbContactsBoxingTarget, sweptGloveObbContactsBoxingTarget } from "../src/equipment-pose-collision.js";
@@ -110,6 +111,84 @@ for (const facing of [false, true]) {
   const getter = { shoulderWorldY: 0, offsets: { ...offsets } };
   Object.defineProperty(getter.offsets, "knee", { enumerable: true, get() { throw Error("getter invoked"); } });
   assert.throws(() => sibling.setBoxingHeightTuning(getter), /accessors/);
+}
+
+// Shared live tiers: all cells/families preserve the accepted middle anchor.
+// Probe both target edges through the real coordinator so flattening or inverted
+// rows cannot pass just because adjacent targets overlap at their centres.
+{
+  const offsets = { straight: .1, hook: -.1, uppercut: .2, guard: -.2, knee: -.3 };
+  const tuning = { shoulderWorldY: .8, offsets, tierSpacingWorldUnits: .4 };
+  for (const family of Object.keys(offsets)) {
+    const middle = tuning.shoulderWorldY + offsets[family];
+    for (let placement = 0; placement < 12; placement++) {
+      const expected = middle + (1 - Math.floor(placement / 4)) * .4;
+      assert.equal(boxingTargetHeightWorldY(placement, family, tuning), expected);
+      assert.equal(boxingTargetHeightWorldY(placement, family, { shoulderWorldY: .8, offsets }), middle, "omitted spacing flattens every row");
+      assert.equal(boxingTargetHeightWorldY(placement, family, { ...tuning, tierSpacingWorldUnits: 0 }), middle, "explicit zero preserves flattening");
+    }
+    for (const placement of [undefined, null, NaN, Infinity, -1, 12, 4.5, "0", {}]) {
+      assert.equal(boxingTargetHeightWorldY(placement, family, tuning), middle, "invalid/missing placement selects middle");
+    }
+  }
+  for (let row = 0; row < 3; row++) {
+    for (const family of ["straight", "hook", "uppercut", "guard"]) {
+      const y = tuning.shoulderWorldY + offsets[family] + (1 - row) * .4;
+      const event = family === "guard"
+        ? beat(`tier-${family}-${row}`, 1000, "guard", { guardTarget: { leftCell: row * 4, rightCell: row * 4 + 2 } })
+        : beat(`tier-${family}-${row}`, 1000, `${family}_left`, { placement: row * 4 });
+      for (const delta of [0, -.45, .45, -.55, .55]) {
+        const game = ready([event], settings({ enforceAuthoredDirection: false, colliderScale: .1 }));
+        game.setBoxingHeightTuning(tuning);
+        send(game, 1000, [0, y + delta], [2, y + delta], [3, 2]);
+        assert.deepEqual(game.getJudgements().map(j => j.result), Math.abs(delta) < .5 ? ["hit"] : [], `${family} row ${row} edge ${delta}`);
+      }
+      // Historical shape still judges all rows at the family's middle Y.
+      const flat = ready([event], settings({ enforceAuthoredDirection: false, colliderScale: .1 }));
+      flat.setBoxingHeightTuning({ shoulderWorldY: .8, offsets });
+      send(flat, 1000, [0, .8 + offsets[family]], [2, .8 + offsets[family]], [3, 2]);
+      assert.deepEqual(flat.getJudgements().map(j => j.result), ["hit"], `legacy flattened ${family} row ${row}`);
+    }
+  }
+  // Knees admit only bottom-row cells 9/10; other rows are helper-only coverage.
+  for (const [side, placement] of [["left", 9], ["right", 10]]) {
+    for (const spacing of [undefined, .4]) {
+      const y = tuning.shoulderWorldY + offsets.knee - (spacing ?? 0);
+      for (const delta of [0, -.7, .7, -.8, .8]) {
+        const event = beat(`tier-knee-${side}`, 1000, `knee_${side}`, { spatialTarget: { targetCell: placement, acceptedSubcells: [placement * 4] }, timingWindowMs: 180, evidenceFreshnessMs: 150 });
+        const game = createAeroGameplaySessionCoordinator({ sessionId: `tier-knee-${++runSeq}`, countdownStepMs: 1 });
+        const configuration = config([event]);
+        configuration.selectedVariant.rulesetId = "boxing_collider_knee_v1";
+        game.configureContent(configuration);
+        game.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) });
+        assert.equal(game.requestStart(0).accepted, true);
+        for (const timestampMs of [1, 2, 3]) game.advance({ timestampMs, clock: clock(0, false) });
+        game.setBoxingHeightTuning({ shoulderWorldY: tuning.shoulderWorldY, offsets, ...(spacing === undefined ? {} : { tierSpacingWorldUnits: spacing }) });
+        const sample = evidence(`tier-knee-${runSeq}`, 1000, [0, 0], [3, 0], [3, 2]);
+        const point = (sy) => ({ x: (placement % 4 + .5) / 4, y: (2.5 - sy) / 3 });
+        sample.kneePose = { schema: "aerobeat/measured_knee_pose", version: 1, calibrationId: "cal-1", measuredSourceFrameId: sample.measuredSourceFrameId, measurementTimestampMs: 1000, legs: [{ side, hip: point(y + delta + 1), knee: point(y + delta), ankle: point(y + delta - 1), confidence: 1 }] };
+        game.advance({ timestampMs: 1000, clock: clock(1000, true), input: input(1000, sample), equipmentPoses: equipmentPosesForEvidence(sample) });
+        assert.deepEqual(game.getJudgements().map(j => j.result), Math.abs(delta) < .74 ? ["hit"] : [], `${side} knee spacing ${spacing} edge ${delta}`);
+      }
+    }
+  }
+  const atomic = ready([beat("atomic-tier", 1000, "straight_left", { placement: 0 })], settings({ colliderScale: .1 }));
+  atomic.setBoxingHeightTuning(tuning);
+  for (const tierSpacingWorldUnits of [-.001, 1.001, NaN, Infinity, -Infinity, undefined, null, "0.4"]) {
+    assert.throws(() => atomic.setBoxingHeightTuning({ ...tuning, tierSpacingWorldUnits }), { code: "boxing_height_tuning_invalid" });
+  }
+  for (const value of [{ ...tuning, extra: 1 }, { offsets, tierSpacingWorldUnits: .4 }, { ...tuning, offsets: { ...offsets, extra: 0 } }]) {
+    assert.throws(() => atomic.setBoxingHeightTuning(value), { code: "boxing_height_tuning_invalid" });
+  }
+  const accessor = { ...tuning };
+  Object.defineProperty(accessor, "tierSpacingWorldUnits", { enumerable: true, get() { throw Error("getter invoked"); } });
+  assert.throws(() => atomic.setBoxingHeightTuning(accessor), /accessors/);
+  const hidden = { ...tuning };
+  Object.defineProperty(hidden, "tierSpacingWorldUnits", { value: .4, enumerable: false });
+  assert.throws(() => atomic.setBoxingHeightTuning(hidden));
+  send(atomic, 1000, [0, 1.75], [3, 0], [3, 2]);
+  assert.deepEqual(atomic.getJudgements().map(j => j.result), ["hit"], "invalid tuning leaves the previous tier centre intact");
+  for (const tierSpacingWorldUnits of [0, 1]) atomic.setBoxingHeightTuning({ ...tuning, tierSpacingWorldUnits });
 }
 
 // Scored Play punches keep the independent ±base hit eligibility and

@@ -50,6 +50,7 @@ Exports:
 - `equipmentPoseContractsCommit`, `equipmentPoseAnchorEpsilonWu`, `resolvedSaberCapsuleContactsFlowTarget(...)`, `resolvedGloveObbContactsBoxingTarget(...)` (legacy API name, now scores a 3D glove cylinder)
 - `maximumColliderJudgementAgeMs` / `maximumColliderSampleFreshnessMs` / `maximumColliderSampleGapMs`
 - `canonicalPrototypeProfileJson(value)` / synchronous `sha256PrototypeProfileHex(text)` (backed by shared incremental `@aerobeat/web-hash` `Sha256`)
+- `boxingTargetHeightWorldY(placement, family, tuning)` (shared live Boxer judge/presentation Y; see below)
 - `aeroGameplaySessionCapabilities`
 - `aeroGameplayPackageId`
 - `aeroGameplaySessionServiceId`
@@ -58,7 +59,7 @@ Exports:
 Coordinator operations:
 
 - `configureContent(configuration, options?)` / `configureKneeColliderSettings(settings)` (between runs on the knee ruleset)
-- `setBoxingHeightTuning({ shoulderWorldY, offsets: { straight, hook, uppercut, guard, knee } })` (live Boxer collider heights)
+- `setBoxingHeightTuning({ shoulderWorldY, offsets: { straight, hook, uppercut, guard, knee }, tierSpacingWorldUnits? })` (live Boxer collider heights)
 - `requestStart(timestampMs, request?)` / `pause(timestampMs, reason?)` / `resume(timestampMs)`
 - `advance({ timestampMs, clock, input?, lease?, interaction?, equipmentPoses? })`
 - `synchronizePausedClock({ timestampMs, clock })` / `seekTo(timestampMs)`
@@ -116,6 +117,8 @@ Each measured segment's overlap with the existing eligible timing window receive
 ## Live Boxer target heights (Assembly integration pending)
 
 `setBoxingHeightTuning({ shoulderWorldY, offsets: { straight, hook, uppercut, guard, knee } })` takes the captured average T-pose shoulder projected into judge/world Y (`2.5 - 3 * normalizedShoulderY`, finite in `-0.5..2.5`) and five independent finite world-unit offsets in `-4..4`. It rejects missing/extra keys and invalid values atomically. The caller may update it before every advance, including while targets are already active: unjudged collider punches, both guard shields, and scored knees use shoulder Y plus their family's current offset immediately. X, authored cells, timing, direction, evidence freshness, existing judgements and run-locked score identities remain unchanged; Flow is unaffected. Until the setter is called, the previous row-reach targets remain in force for existing callers. Assembly owns live presentation, capture, and configured Play verification.
+
+The setter additionally accepts optional `tierSpacingWorldUnits`, finite in `0..1`. Omission or explicit `0` preserves the historical flattened family heights. The shared public `boxingTargetHeightWorldY(placement, family, tuning)` returns `shoulderWorldY + offsets[family] + (1 - floor(placement / 4)) * (tierSpacingWorldUnits ?? 0)` for integer placements `0..11`; invalid or missing placements select the middle tier (zero tier displacement). It expects validated tuning and one of the five families above. With spacing `.4`, top/middle/bottom are `+.4 / 0 / -.4` WU around the unchanged shoulder-plus-family anchor. The coordinator uses this same helper for punches, both guard targets and knees; Assembly can import it for rendering and aftermath. No tuning still uses the existing row-reach path. Focused scoring tests exercise all rows for punches/guards, both valid bottom-row knee cells, default flattening, strict rejection and transactional updates. These are SDK checks, not composed Quest acceptance.
 
 ## Knee Collider gameplay (unreleased Assembly integration)
 

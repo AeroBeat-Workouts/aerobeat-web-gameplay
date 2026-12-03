@@ -144,6 +144,20 @@ export function boxingColliderTargetCenter(placement, reach) {
 }
 
 /**
+ * Shared live target Y for judging and presentation. Invalid/missing placement
+ * selects the middle tier; omitted spacing preserves flattened family heights.
+ * The caller supplies validated height tuning (as accepted by the coordinator).
+ * @param {unknown} placement
+ * @param {"straight"|"hook"|"uppercut"|"guard"|"knee"} family
+ * @param {Readonly<{shoulderWorldY:number,offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>,tierSpacingWorldUnits?:number}>} tuning
+ * @returns {number}
+ */
+export function boxingTargetHeightWorldY(placement, family, tuning) {
+  const row = typeof placement === "number" && Number.isInteger(placement) && placement >= 0 && placement <= 11 ? Math.floor(placement / 4) : 1;
+  return tuning.shoulderWorldY + tuning.offsets[family] + (1 - row) * (tuning.tierSpacingWorldUnits ?? 0);
+}
+
+/**
  * The canonical top-down grid row (0 = top, 1 = center, 2 = bottom) for a
  * 4x3 placement, matching the grid model row=floor(cell/4).
  *
