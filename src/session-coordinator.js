@@ -61,7 +61,7 @@ const CHECKPOINT_ACTIONS = Object.freeze(["guard", "squat", "weave_left", "weave
 /** @type {readonly string[]} */
 const PUNCH_ACTIONS = Object.freeze(["straight_left", "straight_right", "hook_left", "hook_right", "uppercut_left", "uppercut_right"]);
 /** @type {readonly string[]} */
-const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "no_obstacles", "no_squats", "no_weaves", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"]);
+const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "no_obstacles", "no_bombs", "no_squats", "no_weaves", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"]);
 
 /**
  * @typedef {Object} GameplayCoordinatorOptions
@@ -2368,9 +2368,10 @@ function normalizeVariant(value) {
   if (modifierIds.includes("no_obstacles") && modifierIds.includes("obstacle_visual_only")) throw gameplayError("modifier_ids_invalid", "Obstacle accessibility modes conflict");
   if (new Set(modifierIds).size !== modifierIds.length || [...modifierIds].sort(compareCodePoints).some((entry, index) => entry !== modifierIds[index]) || modifierIds.some((entry) => !SUPPORTED_MODIFIERS.includes(entry))) throw gameplayError("modifier_ids_invalid", "Modifier identity must be supported, sorted and unique");
   if (typeof record.ranked !== "boolean") throw gameplayError("variant_rank_invalid", "Variant ranked identity must be boolean");
+  if (mode !== "flow" && modifierIds.includes("no_bombs")) throw gameplayError("modifier_ids_invalid", "No Bombs is available only for Flow");
   if (modifierIds.includes("one_handed_left") && modifierIds.includes("one_handed_right")) throw gameplayError("modifier_ids_invalid", "Chosen-hand modes conflict");
   if (modifierIds.includes("speed_slow") && modifierIds.includes("speed_fast")) throw gameplayError("modifier_ids_invalid", "Speed modes conflict");
-  const runtimeAssist = modifierIds.some((id) => ["no_obstacles", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"].includes(id));
+  const runtimeAssist = modifierIds.some((id) => ["no_obstacles", "no_bombs", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"].includes(id));
   if (runtimeAssist && (record.ranked !== false || record.localOnly !== true)) throw gameplayError("variant_rank_invalid", "Runtime modified variants must be unranked and local-only");
   const provenance = record.provenance === undefined ? null : cloneGameplayData(record.provenance);
   if (isPlainRecord(provenance) && provenance.kind === "composite" && record.ranked) throw gameplayError("variant_rank_invalid", "Runtime composite variants must be unranked");

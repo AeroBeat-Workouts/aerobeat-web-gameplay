@@ -89,4 +89,20 @@ for (const hand of ["left", "right"]) {
   const wrongPose = poses(both).filter((p) => p.role !== `${hand}_wrist`);
   assert.throws(() => coordinator.advance({ timestampMs: 1020, clock: clock(1020, true), input: input(both), equipmentPoses: wrongPose }), /selected hand role/iu);
 }
-console.log("Equipment pose frame boundary validation passed, including both genuine chosen-hand runs.");
+// Runtime No Bombs is Flow-only and never permits ranked/nonlocal identity.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "hazard-identity" });
+  const noBombs = { ...variant, modifierIds: ["no_bombs"], provenance: { kind: "runtime_composite" } };
+  coordinator.configureContent({ ...config, selectedVariant: noBombs });
+  assert.deepEqual(coordinator.getSnapshot().selectedVariant.modifierIds, ["no_bombs"]);
+  for (const [overrides, expected] of [
+    [{ ranked: true }, /unranked and local-only/u],
+    [{ localOnly: false }, /unranked and local-only/u],
+    [{ mode: "boxing", rulesetId: "boxing_collider_v1" }, /only for Flow/u]
+  ]) {
+    const before = coordinator.getSnapshot();
+    assert.throws(() => coordinator.configureContent({ ...config, selectedVariant: { ...noBombs, ...overrides } }), expected);
+    assert.equal(coordinator.getSnapshot(), before, "invalid hazard variant cannot mutate configured content");
+  }
+}
+console.log("Equipment pose frame boundary validation passed, including chosen hands and Flow-only hazard identity.");

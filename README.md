@@ -238,7 +238,7 @@ The content-hashed `fixtures/task11-prototype-profiles-v1.json` and `fixtures/ta
 
 ## Runtime accessibility identities
 
-Seated, chosen-hand, chart mirror and speed selections are runtime-derived, unranked/local-only variants. `one_handed_left` or `one_handed_right` binds the exact required measured wrist role. A default run still requires both wrists. A chosen-hand run accepts only its selected wrist pose and never scores an inactive wrist, even if measured. Real selected-wrist evidence, equipment/configuration identity, freshness, tracking pauses and hit/miss reporting remain required. Opposite hand and speed IDs conflict. Chart transforms and audio rate belong to their existing package owners; this coordinator never fabricates missing input or rescales the song clock.
+Seated, chosen-hand, chart mirror and speed selections are runtime-derived, unranked/local-only variants. `one_handed_left` or `one_handed_right` binds the exact required measured wrist role. A default run still requires both wrists. A chosen-hand run accepts only its selected wrist pose and never scores an inactive wrist, even if measured. Real selected-wrist evidence, equipment/configuration identity, freshness, tracking pauses and hit/miss reporting remain required. Opposite hand and speed IDs conflict. Runtime `no_bombs` is admitted only for Flow and must be unranked/local-only; Boxing and ranked/nonlocal versions reject before changing state. Existing `no_obstacles` supports both modes. Content owns hazard removal and preserves other targets/timing. Chart transforms and pitch-preserving audio belong to their existing package owners; this coordinator never fabricates missing input or rescales the song clock.
 
 ## License
 
