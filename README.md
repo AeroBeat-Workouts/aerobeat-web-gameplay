@@ -93,6 +93,10 @@ This isolated source combines the authored-mode history through `0456578` with C
 
 The normal `check`, `test:unit` and `test:integration` gates pass on the combined runtime. The existing `test:browser` also passes in Chromium. The unit chain includes the hand/Mixed regressions and the begun-reservation swap regressions. Its existing measured-leg script tests the approved rejection contract instead of expecting retired leg hits, retaining settings and genuine input-boundary checks; no gate is removed and no legacy scoring is restored. Parent also passed actual public conversion/export/binary loading into this SDK: six normal/VR hand-profile cases, plus Mixed with an exact 10s cut, a 23.317s knee, four ordinary hits and clean bidirectional seeks. Audio, analysis, hand evidence, trails and equipment are explicit synthetic fixtures. These results are not assembled, calibrated-device or installed acceptance.
 
+### Repeated audio-clock positions during knee paths
+
+Fresh measured input may share the previous song timestamp while the audio clock remains at the same position. This is not a rollback. Such input still passes all safety, freshness, identity and geometry checks, but earns no additional hold time, path progress or terminal contact. Genuine backward song time and non-increasing measurement time still reject. The regression fixture retains the actual private0635 browser observations that exposed this case; replaying them is a source check, not a new built-app or physical-device result.
+
 ## Live chart swaps (athlete score)
 
 All five bsgen difficulty charts of a song share one tempo and offset, so the game can switch charts mid-song. `src/chart-seam.js` is a pure module that picks the switch point:
