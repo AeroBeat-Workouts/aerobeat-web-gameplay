@@ -2655,7 +2655,7 @@ function validateEventForVariant(event, selectedVariant) {
   const type = requireString(event.type, "event_type_invalid");
   if (type === "knee_left" || type === "knee_right") throw gameplayError("event_type_invalid", "Legacy measured-leg knee events are unsupported");
   if (isKneeHandAction(type)) {
-    if (selectedVariant.mode !== "boxing" || !isBoxingColliderRuleset(selectedVariant.rulesetId) || selectedVariant.rulesetId === BOXING_KNEE_RULESET || !selectedVariant.modifierIds.includes("knee_drop_upper_body_v1")) throw gameplayError("knee_hand_variant_invalid", "Knee drops require Boxing colliders and the upper-body knee modifier");
+    if (!((selectedVariant.mode === "flow" && selectedVariant.rulesetId === FLOW_COLLIDER_RULESET) || (selectedVariant.mode === "boxing" && isBoxingColliderRuleset(selectedVariant.rulesetId) && selectedVariant.rulesetId !== BOXING_KNEE_RULESET)) || !selectedVariant.modifierIds.includes("knee_drop_upper_body_v1")) throw gameplayError("knee_hand_variant_invalid", "Knee drops require Flow or Boxing colliders and the upper-body knee modifier");
     if (event.authoredBeat !== null) throw gameplayError("knee_hand_event_invalid", "Timed knee drops cannot contain an authored beat");
     const side = type === "knee_drop_left" ? "left" : "right";
     const placement = requireRecord(event.placement, "knee_hand_placement_invalid");

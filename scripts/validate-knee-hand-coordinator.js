@@ -134,6 +134,71 @@ test("Mixed finalizes entirely skipped typed knees and rejects cuts through cano
   c.destroy();
 });
 
+for (const [mode, rulesetId] of [["flow", "flow_colliders_v1"], ["boxing", "boxing_collider_v1"], ["boxing", "boxing_collider_vr_v1"]]) {
+  test(`${mode}/${rulesetId} admits canonical knees and retains native on-time/late scoring exactly once`, () => {
+    for (const offset of [0, 10]) {
+      const c = createAeroGameplaySessionCoordinator({ sessionId: `native-knee-${rulesetId}-${offset}`, countdownStepMs: 1 });
+      const config = configuration([action()]);
+      config.selectedVariant = { ...config.selectedVariant, mode, rulesetId };
+      c.configureContent(config);
+      assert.equal(c.getSnapshot().session.state, "calibrating");
+      c.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+      assert.equal(c.requestStart(0).accepted, true);
+      for (const t of [1, 2, 3]) c.advance({ timestampMs: t, clock: clock(0, false) });
+      assert.equal(c.getSnapshot().session.state, "playing");
+      const advance = (song, y) => {
+        const sample = evidence(song, y);
+        const equipment = poses(sample).map(pose => mode === "flow" ? { ...pose, mode: "flow", geometryIdentity: "aerobeat/saber_capsule_v1", configIdentity: flowIdentity } : pose);
+        c.advance({ timestampMs: song + 10, clock: clock(song), input: input(sample), equipmentPoses: equipment });
+      };
+      for (const t of [100, 200, 300, 400, 500]) advance(t, 2);
+      assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "wait");
+      for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5]]) advance(t, y);
+      if (offset) advance(1000, .5);
+      advance(1000 + offset, 0);
+      assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
+      const judgement = c.getJudgements()[0], partition = c.getScorePartitions()[0];
+      assert.equal(isGameplayJudgement(judgement), true);
+      assert.equal(judgement.rulesetId, rulesetId);
+      assert.equal(judgement.timingOffsetMs, offset);
+      assert.equal(judgement.tier, mode === "flow" || offset === 0 ? "great" : "good");
+      assert.equal(partition.score, mode === "flow" || offset === 0 ? 100 : 50);
+      assert.equal(partition.hits, 1); assert.equal(partition.rulesetId, rulesetId);
+      assert.equal(partition.equipmentConfigIdentity.value, (mode === "flow" ? flowIdentity : equipmentIdentity).value);
+      assert.deepEqual(partition.modifierIds, ["knee_drop_upper_body_v1"]);
+      assert.deepEqual(partition.scoreIdentityHash, hash("c"));
+      assert.equal(c.getSnapshot().selectedVariant.mode, mode);
+      assert.equal(c.getSnapshot().selectedVariant.rulesetId, rulesetId);
+      advance(1020 + offset, 0); advance(1040 + offset, 0);
+      assert.equal(c.getJudgements().length, 1); assert.deepEqual(c.getScorePartitions()[0], partition);
+      c.destroy();
+    }
+  });
+}
+
+test("crossed collider pairs, retired domains and missing upper-body modifier reject transactionally", () => {
+  const c = ready(); hold(c); const before = c.getSnapshot();
+  for (const [mode, rulesetId, code] of [
+    ["flow", "boxing_collider_v1", "variant_identity_invalid"],
+    ["flow", "boxing_collider_vr_v1", "variant_identity_invalid"],
+    ["boxing", "flow_colliders_v1", "variant_identity_invalid"],
+    ["flow", "flow_grid_v2", "ruleset_invalid"],
+    ["boxing", "boxing_collider_knee_v1", "knee_hand_variant_invalid"]
+  ]) {
+    const config = configuration([action()]);
+    config.selectedVariant = { ...config.selectedVariant, mode, rulesetId };
+    assert.throws(() => c.configureContent(config), { code });
+    assert.equal(c.getSnapshot(), before);
+  }
+  for (const [mode, rulesetId] of [["flow", "flow_colliders_v1"], ["boxing", "boxing_collider_v1"], ["boxing", "boxing_collider_vr_v1"]]) {
+    const config = configuration([action()], false);
+    config.selectedVariant = { ...config.selectedVariant, mode, rulesetId };
+    assert.throws(() => c.configureContent(config), { code: "knee_hand_variant_invalid" });
+    assert.equal(c.getSnapshot(), before);
+  }
+  c.destroy();
+});
+
 test("two fresh measured hands complete through actual coordinator and score exactly once", () => {
   const c = ready(); hold(c);
   assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "wait");
