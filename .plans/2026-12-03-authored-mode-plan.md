@@ -1,6 +1,6 @@
 # Authored Mixed mode in the real coordinator
 
-Status: approved C19 begun-reservation fix merged into combined Mixed / typed-knee SDK source in isolated .mixed-knee-mode-runtime. Focused, full normal check/unit/integration and Chromium gates pass. Parent paired public7 recheck PASSED on exact runtime495c70c0b546fa37821471980be73fdc9dff1083 (bash214, exit0); bounded child .1.3 is complete. Not assembled, installed or released.
+Status: approved C19 stationary-song correction and prior begun-reservation fix merged into combined Mixed / typed-knee SDK source. Exact tested runtime59adb42dae9f3f052df9a08c3e2d632a43210d64 (treeb0c3a57690ec62914a927be1dfdbb696c3dc805c). Parent307 full normal checks/unit/integration/Chromium and309 existing paired public7 PASS. Source intake vzbl.1.4 complete; ready for C19's actual app rebuild/rerun. Not assembled, installed or released.
 Owner: Mixed/Direction Lead, session-71ffe928-8498-46be-9215-f39fd4eb9f07.
 Assembly Bead: aerobeat-web-assembly-vzbl.1, parent vzbl.
 Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
@@ -9,7 +9,7 @@ Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
 
 ### Stationary-song correction intake — December4,07:13 ET
 
-C19 handed approved dfe2c3dc01a9168e142e58b8fa63723233de6426 (tree6dc60757d8adbe474189d354756cbddd30e586d0) to this owning combined SDK under C4's explicit06:45 direction. It is an exact9531 descendant. Lead71 claims assembly vzbl.1.4, checkpoints this plan, then merges that existing fix without rewriting it. Parent runs normal npm test, existing Chromium gate and existing paired public conversion/export/SDK fixtures; stop after these pass and return final commit/tree to C19/C4. No live app/hardware, renderer, schema or deployment changes. Actual app rebuild/rerun belongs C19/assembly17ymz under a new C4 window.
+C19 handed approved dfe2c3dc01a9168e142e58b8fa63723233de6426 (tree6dc60757d8adbe474189d354756cbddd30e586d0) to this owning combined SDK under C4's explicit06:45 direction. It is an exact9531 descendant. Lead71 claimed assembly vzbl.1.4 in the actual assembly ledger, checkpointed this plan at9782a49, then merged the existing fix unchanged at59adb42. Parent307 npm test and existing Chromium gate PASS: four sourcechecks,49/49 knee cases without skip/TODO, complete ordinary unit chain and public integration. Parent309 existing actual public conversion/export/SDK boundary PASS: all six real-store normal/VR hand profiles retain19ordinary events/77 reservations and score one knee without duplicates; joint Mixed preserves the10s cut/23.317s knee, scoring identity and bidirectional seeks. Both jobs collected exit0; stop verification. Inputs/geometry are synthetic despite real retained audio; not installed/calibration acceptance. Return final pushed commit/tree to C19/C4. No live app/hardware, renderer, schema or deployment changes. Actual app rebuild/rerun belongs C19/assembly17ymz under a new C4 window.
 
 **Observed failure:** C19's actual private da35/9531 trace has a fresh+7.1ms,age0 measured frame at the same song3242.666667ms. Old reducer permanently reports clock_rollback; unchanged replay matches96/96 public observations. This is reported actual trace evidence, not a parent rerun.
 
