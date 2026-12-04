@@ -1,6 +1,6 @@
 # Authored Mixed mode in the real coordinator
 
-Status: source and browser SDK checks pass; ready for C19's merge after Infinite. Not assembled, installed or released.
+Status: combined Mixed / typed-knee SDK source prepared in isolated .mixed-knee-mode-runtime; focused checks pass, inherited obsolete measured-leg unit fixture still fails. Parent paired check pending. Not assembled, installed or released.
 Owner: Mixed/Direction Lead, session-71ffe928-8498-46be-9215-f39fd4eb9f07.
 Assembly Bead: aerobeat-web-assembly-vzbl.1, parent vzbl.
 Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
@@ -39,3 +39,24 @@ Parent exercised unchanged coordinator codef5eec26 with authoring8919a38/content
 PASS: initial Flow; seeks9999ms Flow,10000/10001ms Boxing, backward9999ms Flow and0ms Flow; each snapshot selects the actual package chart/variant. Source annotations/configuration JSON remains unchanged and no judgement is fabricated by seeking. This was an ephemeral parent Node check through the exported SDK entry points; no product-code change or new test framework was needed.
 
 Limits: transport music/plan and prebound equipment identity records are synthetic. This proves the actual library data seam, NOT real gear, measured input, note hits, fresh analyzed music or installed Mixed. Knee plans survive loading but await C19's separate stable typed-consumer pin before normal knee judgement/modifier validation. Existing generator hook aqda6 is assigned by C4 to6364, with C19's initial/tunable durations; it remains queued behind their separate cost-proof work. Current0.1.3 and unapproved cue UI are untouched. Bead vzbl.1 remains open; feature acceptance0/6.
+
+## Combined source checkpoint — 2026-12-04 02:54 ET
+
+Assigned child Bead: aerobeat-web-assembly-vzbl.1.2. Actual coder: session-c67f02cd-450e-4777-8e3e-ad35e950413b. Initial CLI claim inherited git user Derrick Barra; coder immediately corrected only this own claim with an explicit audit note and actual session actor. Parent retains its ledger and integration ownership; child remains open until the parent paired check.
+
+Created a NEW detached .mixed-knee-mode-runtime at0456578079f5349dcce334381142a5403c6b904e, merged the exact stable C19 history a75caa5ee594c73d875bc1e1f08dff913b624583 (including19cf48d), and resolved four coordinator conflict blocks without touching other source trees. Private node_modules links use contracts5b6e536edc0a3502beeb77d0b5f6bcab66aa8f1f and hash60de87b9b1b54c852dae79feb1162a7bd8c04fe6. No dependency installation or shared-link modification occurred.
+
+Minimal integration changes align knee reducer ownership with selected immutable segments, include the full canonical preparation/recovery span in cut safety, finalize expired skipped knee events before mode departure, and validate incoming global chosen-hand roles/singleton reservation against the prospective chart before timestamp commitment. Existing canonical hands/phases, no-authoredBeat validation, actual chart binding, runtime-only geometry/tolerances, normal scoring, global One-hand behavior and ordinary note timing are preserved. The knee pure helper and original34 test assertions are unchanged.
+
+Actual checks: `node scripts/validate-authored-mode-plan.js` PASS; `node --test scripts/validate-knee-hand-coordinator.js scripts/validate-knee-hand-sequence.js` PASS37/37 (original34 plus three combined tests); `npm run check` PASS; every existing unit script except the obsolete measured-leg fixture PASS (scripts after that failing chain position were run individually). Combined cases cover both global chosen hands across exact cuts, reserved singleton incoming frames, ordinary dual-hand gates after recovery, real knee hits and preserved equipment partition, skipped knee misses, cut-through-preparation/recovery rejection, seek cancellation/reset and transactional invalid frames. One NEW seek assertion initially expected `wait`; observed legacy seek semantics cancel an in-flight helper, so corrected that new assertion to require `cancelled`. No original test was weakened.
+
+### Observed existing unit-chain failure (not hidden or repaired here)
+
+- Exact symptom: `npm run test:unit` fails in `scripts/validate-knee-collider-scoring.js:35` with `event_type_invalid: Legacy measured-leg knee events are unsupported`.
+- Expected contracts: stable a75 explicitly rejects `knee_left`/`knee_right`; this old test still expects those legacy leg events to score. Typed v3 upper-body drops use the new canonical DTO and shared reducer instead.
+- Path: old `setup([beat(...,'knee_left',...)])` calls configureContent, normalizeEvents, validateEventForVariant, which deliberately rejects that old type before state commitment.
+- Root cause/evidence: incompatible inherited test fixture, reproduced identically by running the unchanged fixture on read-only .mixed-knee-qa-gameplay at a75. Mixed normalization delegates to the same existing validator. No QA files were changed.
+- Alternatives: a merge regression is contradicted by the same baseline error; a dependency mismatch is contradicted by exact pinned dependencies and passing original34 typed tests. No speculative repair was attempted.
+- Unknown/next action: parent/C19 owns retiring or rewriting this obsolete expectation through the normal approved test update; this slice does not restore forbidden leg scoring or remove the failing gate. Reproduce with `node scripts/validate-knee-collider-scoring.js` on either exact source.
+
+Parent will repeat the genuine producer→binary-loaded-v2→normal composer/One-hand→helper→normal score boundary against the combined commit. That check is deliberately not duplicated here. No assembly, renderer, UI, release or current0.1.3 changes; synthetic SDK checks remain SOURCE-only, not installed or calibrated-device acceptance. Review/push target: origin review/mixed-knee-coordinator. Child .1.2 remains open for that paired check.
