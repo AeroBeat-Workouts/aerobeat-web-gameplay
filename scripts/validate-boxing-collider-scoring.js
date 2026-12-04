@@ -150,26 +150,17 @@ for (const facing of [false, true]) {
       assert.deepEqual(flat.getJudgements().map(j => j.result), ["hit"], `legacy flattened ${family} row ${row}`);
     }
   }
-  // Knees admit only bottom-row cells 9/10; other rows are helper-only coverage.
+  // Approved retirement: old measured-leg cell actions no longer enter either ruleset.
+  // The normal timed-v3 hand DTO is exercised by validate-knee-hand-coordinator.js.
   for (const [side, placement] of [["left", 9], ["right", 10]]) {
-    for (const spacing of [undefined, .4]) {
-      const y = tuning.shoulderWorldY + offsets.knee - (spacing ?? 0);
-      for (const delta of [0, -.7, .7, -.8, .8]) {
-        const event = beat(`tier-knee-${side}`, 1000, `knee_${side}`, { spatialTarget: { targetCell: placement, acceptedSubcells: [placement * 4] }, timingWindowMs: 180, evidenceFreshnessMs: 150 });
-        const game = createAeroGameplaySessionCoordinator({ sessionId: `tier-knee-${++runSeq}`, countdownStepMs: 1 });
-        const configuration = config([event]);
-        configuration.selectedVariant.rulesetId = "boxing_collider_knee_v1";
-        game.configureContent(configuration);
-        game.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) });
-        assert.equal(game.requestStart(0).accepted, true);
-        for (const timestampMs of [1, 2, 3]) game.advance({ timestampMs, clock: clock(0, false) });
-        game.setBoxingHeightTuning({ shoulderWorldY: tuning.shoulderWorldY, offsets, ...(spacing === undefined ? {} : { tierSpacingWorldUnits: spacing }) });
-        const sample = evidence(`tier-knee-${runSeq}`, 1000, [0, 0], [3, 0], [3, 2]);
-        const point = (sy) => ({ x: (placement % 4 + .5) / 4, y: (2.5 - sy) / 3 });
-        sample.kneePose = { schema: "aerobeat/measured_knee_pose", version: 1, calibrationId: "cal-1", measuredSourceFrameId: sample.measuredSourceFrameId, measurementTimestampMs: 1000, legs: [{ side, hip: point(y + delta + 1), knee: point(y + delta), ankle: point(y + delta - 1), confidence: 1 }] };
-        game.advance({ timestampMs: 1000, clock: clock(1000, true), input: input(1000, sample), equipmentPoses: equipmentPosesForEvidence(sample) });
-        assert.deepEqual(game.getJudgements().map(j => j.result), Math.abs(delta) < .74 ? ["hit"] : [], `${side} knee spacing ${spacing} edge ${delta}`);
-      }
+    for (const rulesetId of ["boxing_collider_v1", "boxing_collider_knee_v1"]) {
+      const event = beat(`retired-knee-${side}`, 1000, `knee_${side}`, { spatialTarget: { targetCell: placement, acceptedSubcells: [placement * 4] }, timingWindowMs: 180, evidenceFreshnessMs: 150 });
+      const game = createAeroGameplaySessionCoordinator({ sessionId: `retired-knee-${++runSeq}`, countdownStepMs: 1 });
+      const configuration = config([event]); configuration.selectedVariant.rulesetId = rulesetId;
+      const before = game.getSnapshot();
+      assert.throws(() => game.configureContent(configuration), { code: "event_type_invalid" }, `${side} leg knee rejected on ${rulesetId}`);
+      assert.equal(game.getSnapshot(), before, "retired action rejection is transactional");
+      assert.deepEqual(game.getJudgements(), []);
     }
   }
   const atomic = ready([beat("atomic-tier", 1000, "straight_left", { placement: 0 })], settings({ colliderScale: .1 }));

@@ -1,0 +1,261 @@
+// @ts-check
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isGameplayJudgement } from "@aerobeat/web-contracts";
+import { createAeroGameplaySessionCoordinator, getKneeHandSequenceView, createKneeHandSequenceConfig, createKneeHandSequenceState } from "../src/index.js";
+
+// Synthetic explicit source fixtures; none of these times/tolerances are device defaults.
+const hash = value => ({ schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: value.repeat(64) });
+const equipmentIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: "b".repeat(64) };
+const variant = (knee = true) => ({ variantId: "derived-chart", chartId: "normal-chart", mode: "boxing", rulesetId: "boxing_collider_v1", recipeId: null, ranked: false, localOnly: true, modifierIds: knee ? ["knee_drop_upper_body_v1"] : [], mapHash: hash("a"), scoreIdentityHash: hash(knee ? "c" : "a") });
+const phases = { prepareStartMs: 100, holdStartMs: 200, descentStartMs: 600, contactMs: 1000, recoveryEndMs: 1200 };
+const tolerances = { trails: { left: [{ x: 1, y: 2 }, { x: 1, y: 1 }, { x: 1, y: 0 }], right: [{ x: 2, y: 2 }, { x: 2, y: 1 }, { x: 2, y: 0 }] }, holdDurationMs: 200, contactToleranceMs: 50, freshnessMs: 80, maxSampleGapMs: 100, minimumConfidence: .5, acquisitionRadius: .1, pathRadius: .1, terminalRadius: .1, maxProgressStep: .3, backtrackTolerance: .05, terminalProgress: .95 };
+const action = (hands = ["left", "right"], id = "planner-stable-drop-left") => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId: id, chartId: "normal-chart", variantId: "derived-chart", centerTimestampMs: phases.contactMs, type: "knee_drop_left", endpointSide: "left", placement: { kind: "calibrated_upper_reach", side: "left" }, hands, phases: { ...phases }, kneeHandSequence: structuredClone(tolerances) });
+const punch = () => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId: "normal-punch", chartId: "normal-chart", variantId: "derived-chart", centerTimestampMs: 1600, type: "straight_left", spatialTarget: { targetCell: 5, acceptedSubcells: [], sourceCell: -1 } });
+const configuration = (events, knee = true) => ({ packageId: "actual-selected-package", selectedVariant: variant(knee), resolvedEvents: events });
+const clock = (t, playing = true) => ({ positionSeconds: t / 1000, contextTimeSeconds: t / 1000, playing });
+const anchor = (name, t, x, y, cal) => ({ schema: "aerobeat/body_grid_anchor_snapshot", version: 1, anchor: name, calibrationId: cal, measurementTimestampMs: t, valid: true, confidence: 1, rawX: .5, rawY: .5, x: (x + .5) / 4, y: (2.5 - y) / 3, cell: 5, subcell: 20 });
+function evidence(song, y = 2, options = {}) {
+  const t = song + 10; const cal = options.calibrationId ?? "cal";
+  return { schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId: cal, measuredSourceFrameId: options.id ?? `f${song}`, measurementTimestampMs: t, provenance: "measured", activeBoxingActions: [], entries: [], anchors: [anchor("nose", t, 1.5, 1, cal), anchor("left_shoulder", t, 0, 1, cal), anchor("right_shoulder", t, 3, 1, cal), anchor("left_elbow", t, 0, 1, cal), anchor("right_elbow", t, 3, 1, cal), anchor("left_wrist", t, options.leftX ?? 1, y, cal), anchor("right_wrist", t, options.rightX ?? 2, y, cal)] };
+}
+function input(sample, options = {}) { return { sourceIdentity: options.sourceIdentity ?? "camera", calibration: { calibrationId: options.calibrationId ?? sample?.calibrationId ?? "cal", readiness: "countdown" }, tracking: { gameplayPaused: options.loss === true, freshCalibrationRequired: options.loss === true }, countdownFrozen: false, latestEvidence: sample, straightQualifications: [] }; }
+function poses(sample) { return ["left_wrist", "right_wrist"].filter(role => sample.anchors.some(a => a.anchor === role)).map(role => { const a = sample.anchors.find(a => a.anchor === role); return { role, mode: "boxing", anchor: { x: 4 * a.x - .5, y: 2.5 - 3 * a.y, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/glove_obb_v1", configIdentity: equipmentIdentity }; }); }
+function ready(events = [action()], knee = true) {
+  const c = createAeroGameplaySessionCoordinator({ sessionId: "knee-real-coordinator", countdownStepMs: 1 });
+  c.configureContent(configuration(events, knee));
+  c.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  assert.equal(c.requestStart(0).accepted, true);
+  for (const t of [1, 2, 3]) c.advance({ timestampMs: t, clock: clock(0, false) });
+  assert.equal(c.getSnapshot().session.state, "playing"); return c;
+}
+function send(c, song, y = 2, options = {}) {
+  const sample = evidence(song, y, options); const age = options.age ?? 0;
+  if (options.onlyHand) sample.anchors = sample.anchors.filter(a => !a.anchor.endsWith("_wrist") || a.anchor === `${options.onlyHand}_wrist`);
+  c.advance({ timestampMs: song + 10 + age, clock: clock(song + age), input: input(sample, options), equipmentPoses: poses(sample) });
+  return sample;
+}
+function hold(c) { for (const t of [100, 200, 300, 400, 500]) send(c, t); }
+function descend(c, options = {}) { for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5], [1000, 0]]) send(c, t, y, options); }
+const results = c => c.getJudgements().map(j => [j.eventId, j.result]);
+
+test("two fresh measured hands complete through actual coordinator and score exactly once", () => {
+  const c = ready(); hold(c);
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "wait");
+  descend(c);
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
+  const j = c.getJudgements()[0]; assert.equal(isGameplayJudgement(j), true);
+  assert.equal(j.evidenceTimestampMs, 1010); assert.equal(j.timingOffsetMs, 0);
+  assert.equal(c.getScorePartitions()[0].hits, 1); assert.equal(c.getScorePartitions()[0].score, 100);
+  assert.deepEqual(c.getScorePartitions()[0].modifierIds, ["knee_drop_upper_body_v1"]);
+  assert.deepEqual(c.getScorePartitions()[0].scoreIdentityHash, hash("c"));
+  send(c, 1010, 0); send(c, 1100, 0);
+  assert.equal(c.getJudgements().length, 1); assert.equal(c.getScorePartitions()[0].hits, 1);
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "recovery");
+  send(c, 1200, 0); assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+});
+
+test("singleton chosen right hand still holds and follows complete path; Seated adds no variant", () => {
+  const c = ready([action(["right"])]); hold(c); descend(c);
+  assert.equal(c.getScorePartitions()[0].hits, 1);
+  assert.deepEqual(Object.keys(c.getSnapshot().kneeHandSequences[0].view.hands), ["right"]);
+  const noHold = ready([action(["right"])]); send(noHold, 1000, 0); send(noHold, 1051, 0);
+  assert.deepEqual(results(noHold), [["planner-stable-drop-left", "miss"]]);
+});
+
+test("explicit singleton scores with only chosen measured wrist and pose, without unused-hand evidence", () => {
+  for (const hand of ["left", "right"]) {
+    const c = ready([action([hand])]);
+    for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
+      const sample = send(c, t, t <= 600 ? 2 : 2 - (t - 600) / 200, { onlyHand: hand });
+      assert.equal(sample.anchors.filter(a => a.anchor.endsWith("_wrist")).length, 1);
+      assert.equal(poses(sample).length, 1);
+      assert.equal(c.getSnapshot().session.state, "playing");
+      assert.equal(c.getSnapshot().safety.ready, true);
+    }
+    assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
+    assert.equal(c.getScorePartitions()[0].hits, 1); assert.equal(c.getScorePartitions()[0].score, 100);
+    send(c, 1010, 0, { onlyHand: hand }); assert.equal(c.getJudgements().length, 1);
+  }
+});
+
+test("singleton trajectory input cannot score ordinary punch/guard OBB events", () => {
+  const p = { ...punch(), centerTimestampMs: 700 };
+  const guard = { ...p, eventId: "ordinary-guard", type: "guard", guardTarget: { leftCell: 4, rightCell: 6 } }; delete guard.spatialTarget;
+  const c = ready([action(["left"]), p, guard]);
+  for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) send(c, t, t <= 600 ? 2 : 2 - (t - 600) / 200, { onlyHand: "left" });
+  assert.equal(c.getJudgements().filter(j => j.eventId !== "planner-stable-drop-left" && j.result === "hit").length, 0);
+  send(c, 2200, 0);
+  assert.deepEqual(new Map(results(c)), new Map([["planner-stable-drop-left", "hit"], ["normal-punch", "miss"], ["ordinary-guard", "miss"]]));
+});
+
+test("ordinary, two-hand and outside-reservation equipment gates remain dual-wrist", () => {
+  const ordinary = ready([punch()], false);
+  assert.throws(() => send(ordinary, 100, 2, { onlyHand: "left" }), { code: "equipment_poses_invalid" });
+  const two = ready(); assert.throws(() => send(two, 100, 2, { onlyHand: "left" }), { code: "equipment_poses_invalid" });
+  const single = ready([action(["left"])]);
+  assert.throws(() => send(single, 50, 2, { onlyHand: "left" }), { code: "equipment_poses_invalid" });
+});
+
+test("singleton provided poses retain strict schema, measured anchor and locked config identity", () => {
+  const c = ready([action(["right"])]); send(c, 100, 2, { onlyHand: "right" });
+  const sample = evidence(200); sample.anchors = sample.anchors.filter(a => a.anchor !== "left_wrist");
+  const before = c.getSnapshot();
+  for (const change of [p => { p.mode = "flow"; }, p => { p.anchor.x += 1; }, p => { p.role = "left_wrist"; }, p => { p.scale = -1; }, p => { p.configIdentity.value = "d".repeat(64); }]) {
+    const equipment = structuredClone(poses(sample)); change(equipment[0]);
+    assert.throws(() => c.advance({ timestampMs: 210, clock: clock(200), input: input(sample), equipmentPoses: equipment }));
+    assert.equal(c.getSnapshot(), before, "invalid provided singleton pose rejects transactionally");
+  }
+  const equipment = poses(sample); equipment.push({ ...equipment[0], role: "left_wrist" });
+  assert.throws(() => c.advance({ timestampMs: 210, clock: clock(200), input: input(sample), equipmentPoses: equipment }), { code: "equipment_poses_invalid" }, "providing both roles still requires both measured wrists");
+});
+
+test("singleton passive absence resets its hold and genuine safety loss still pauses", () => {
+  const c = ready([action(["right"])]);
+  for (const t of [100, 200, 300, 400, 500]) send(c, t, 2, { onlyHand: "right" });
+  c.advance({ timestampMs: 560, clock: clock(550), input: input(null) });
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "prepare");
+  for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5], [1000, 0], [1100, 0]]) send(c, t, y, { onlyHand: "right" });
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
+  const loss = ready([action(["right"])]); send(loss, 100, 2, { onlyHand: "right" });
+  loss.advance({ timestampMs: 210, clock: clock(200), input: input(null, { loss: true }) });
+  assert.equal(loss.getSnapshot().session.state, "paused_tracking");
+  assert.equal(loss.getSnapshot().safety.ready, false);
+});
+
+test("left/right endpoint DTO and null authoredBeat use same upper-body path", () => {
+  const e = action(); e.type = "knee_drop_right"; e.endpointSide = "right"; e.placement.side = "right"; e.authoredBeat = null;
+  const c = ready([e]); hold(c); descend(c); assert.equal(c.getScorePartitions()[0].hits, 1);
+});
+
+test("repeated render publications cannot reset sustained hold or manufacture progress", () => {
+  const c = ready();
+  for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
+    const y = t <= 600 ? 2 : 2 - (t - 600) / 200;
+    const sample = send(c, t, y);
+    c.advance({ timestampMs: t + 30, clock: clock(t + 20), input: input(sample), equipmentPoses: poses(sample) });
+  }
+  assert.equal(c.getScorePartitions()[0].hits, 1); assert.equal(c.getJudgements().length, 1);
+});
+
+test("delayed measurements subtract evidence age once, preserving authored contact offset", () => {
+  const c = ready();
+  for (const t of [100, 200, 300, 400, 500]) send(c, t, 2, { age: 40 });
+  descend(c, { age: 40 });
+  assert.equal(c.getJudgements()[0].timingOffsetMs, 0);
+  assert.equal(c.getJudgements()[0].committedTimelinePositionMs, 1040);
+});
+
+test("snapshot consumes same helper geometry and clock view, including presentation-only Test", () => {
+  const e = action(); const c = ready([e]); hold(c); send(c, 600); send(c, 700, 1.5);
+  const row = c.getSnapshot().kneeHandSequences[0];
+  const cfg = createKneeHandSequenceConfig({ ...e.kneeHandSequence, hands: e.hands, phases: e.phases });
+  assert.deepEqual(row.trails, cfg.trails); assert.equal(row.view.expectedProgress, .25);
+  assert.equal(row.view.hands.left.actualProgress, .25); assert.deepEqual(row.view.hands.left.cuePosition, row.view.hands.left.actualPosition);
+  assert.ok(Object.isFrozen(row.trails.left[0])); assert.ok(Object.isFrozen(row.view));
+  assert.deepEqual(row.view.hands.left.cuePosition, getKneeHandSequenceView(cfg, createKneeHandSequenceState(), 700).hands.left.cuePosition);
+  const v = createAeroGameplaySessionCoordinator(); v.configureContent(configuration([e]), { purpose: "visual_test" });
+  v.requestStart(0, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "visual_test" });
+  v.advance({ timestampMs: 100, clock: clock(100) });
+  assert.equal(v.getSnapshot().kneeHandSequences.length, 1); assert.deepEqual(v.getJudgements(), []);
+});
+
+test("early departure, path shortcut, stale repeated or absent hand evidence expire as normal misses", () => {
+  for (const kind of ["early", "shortcut", "stale", "absent", "wrong-hand"]) {
+    const c = ready(); hold(c);
+    if (kind === "early") send(c, 550, 1);
+    if (kind === "shortcut") send(c, 600, 0);
+    if (kind === "stale") { const sample = send(c, 600); c.advance({ timestampMs: 691, clock: clock(681), input: input(sample), equipmentPoses: poses(sample) }); }
+    if (kind === "absent") { send(c, 600); c.advance({ timestampMs: 650, clock: clock(640), input: input(null) }); }
+    if (kind === "wrong-hand") send(c, 600, 1.5, { rightX: 3 });
+    send(c, 1100, 0);
+    assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]], kind);
+    assert.equal(c.getScorePartitions()[0].hits, 0, kind); assert.equal(c.getScorePartitions()[0].misses, 1, kind);
+  }
+});
+
+test("pause cancels in-flight sequence, resume cannot restore held progress", () => {
+  const c = ready(); hold(c); c.pause(520);
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "cancelled");
+  assert.equal(c.resume(521).accepted, true);
+  for (const wall of [522, 523, 524]) c.advance({ timestampMs: wall, clock: clock(500, false) });
+  descend(c); send(c, 1100, 0);
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
+});
+
+test("tracking loss, source change and recalibration cannot bridge a held sequence", () => {
+  for (const kind of ["loss", "source", "calibration"]) {
+    const c = ready(); hold(c);
+    if (kind === "loss") {
+      c.advance({ timestampMs: 610, clock: clock(600), input: input(null, { loss: true }) });
+      assert.equal(c.getSnapshot().session.state, "paused_tracking");
+      assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "cancelled");
+    } else {
+      send(c, 600, 2, kind === "source" ? { sourceIdentity: "other" } : { calibrationId: "cal2" });
+      descendAfter(c, kind);
+      assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]], kind);
+    }
+  }
+});
+function descendAfter(c, kind) { for (const [t, y] of [[700, 1.5], [800, 1], [900, .5], [1000, 0], [1100, 0]]) send(c, t, y, kind === "source" ? { sourceIdentity: "other" } : { calibrationId: "cal2" }); }
+
+test("new run, explicit seek, reconfigure and destroy do not leak helper state or scores", () => {
+  const c = ready(); hold(c); descend(c);
+  c.seekTo(0); assert.equal(c.getJudgements().length, 0);
+  assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+  assert.equal(c.getSnapshot().session.state, "playing");
+  // Wall time remains monotonic while a fresh song timeline begins.
+  for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
+    const s = evidence(t, t <= 600 ? 2 : 2 - (t - 600) / 200); s.measurementTimestampMs += 2000; for (const a of s.anchors) a.measurementTimestampMs = s.measurementTimestampMs;
+    c.advance({ timestampMs: t + 2010, clock: clock(t), input: input(s), equipmentPoses: poses(s) });
+  }
+  assert.equal(c.getScorePartitions()[0].hits, 1);
+  c.configureContent(configuration([action()]));
+  assert.equal(c.getSnapshot().session.timelinePositionMs, 0); assert.equal(c.getJudgements().length, 0);
+  c.destroy(); assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+});
+
+test("expired uncompleted drop is a normal miss even when final clock stops at track end", () => {
+  const c = ready(); hold(c);
+  c.advance({ timestampMs: 1310, clock: { ...clock(1300, false), durationSeconds: 1.3 } });
+  assert.equal(c.getSnapshot().session.state, "completed");
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
+  assert.equal(c.getScorePartitions()[0].misses, 1);
+});
+
+test("explicit new run clears score/state; pause before preparation does not cancel a future event", () => {
+  const c = ready(); hold(c); descend(c);
+  const started = c.requestStart(1100, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" });
+  assert.equal(started.accepted, true); assert.equal(c.getJudgements().length, 0);
+  assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+  const future = ready(); future.pause(20); assert.equal(future.resume(21).accepted, true);
+  for (const t of [22, 23, 24]) future.advance({ timestampMs: t, clock: clock(0, false) });
+  hold(future); descend(future); assert.equal(future.getScorePartitions()[0].hits, 1);
+});
+
+test("normal punch route and non-knee score partition still work", () => {
+  for (const knee of [false, true]) {
+    const c = ready([punch()], knee); send(c, 1590, 1); send(c, 1600, 1);
+    assert.deepEqual(results(c), [["normal-punch", "hit"]]);
+    assert.deepEqual(c.getScorePartitions()[0].modifierIds, knee ? ["knee_drop_upper_body_v1"] : []);
+  }
+});
+
+test("malformed timed DTOs and old measured-leg events reject transactionally", () => {
+  const c = ready(); hold(c); const before = c.getSnapshot();
+  const malformed = [
+    e => { e.type = "knee_left"; e.spatialTarget = { targetCell: 9, acceptedSubcells: [36] }; },
+    e => { e.authoredBeat = { type: "knee_drop_left" }; },
+    e => { e.endpointSide = "right"; }, e => { e.placement.side = "right"; },
+    e => { e.centerTimestampMs++; }, e => { e.phases.descentStartMs = 50; },
+    e => { e.kneeHandSequence.hands = ["left"]; }, e => { delete e.kneeHandSequence.pathRadius; },
+    e => { e.hands = []; }, e => { e.variantId = "foreign"; }, e => { e.chartId = "foreign"; }, e => { delete e.variantId; }
+  ];
+  for (const mutate of malformed) {
+    const e = action(); mutate(e);
+    assert.throws(() => c.configureContent(configuration([e])));
+    assert.equal(c.getSnapshot(), before);
+  }
+  assert.throws(() => c.configureContent(configuration([action()], false)), /modifier/);
+  assert.equal(c.getSnapshot(), before);
+});
