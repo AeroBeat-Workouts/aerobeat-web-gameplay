@@ -1,6 +1,6 @@
 # Authored Mixed mode in the real coordinator
 
-Status: approved C19 begun-reservation fix merged into combined Mixed / typed-knee SDK source in isolated .mixed-knee-mode-runtime. Focused, full normal check/unit/integration and Chromium gates pass. Parent paired public7 recheck pending on this merge; its prior7/7 applies to the earlier combined pin. Not assembled, installed or released.
+Status: approved C19 begun-reservation fix merged into combined Mixed / typed-knee SDK source in isolated .mixed-knee-mode-runtime. Focused, full normal check/unit/integration and Chromium gates pass. Parent paired public7 recheck PASSED on exact runtime495c70c0b546fa37821471980be73fdc9dff1083 (bash214, exit0); bounded child .1.3 is complete. Not assembled, installed or released.
 Owner: Mixed/Direction Lead, session-71ffe928-8498-46be-9215-f39fd4eb9f07.
 Assembly Bead: aerobeat-web-assembly-vzbl.1, parent vzbl.
 Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
@@ -104,4 +104,10 @@ The inherited26-line coordinator change retains each begun knee's original norma
 
 Actual post-merge results, all exit0: `node scripts/validate-authored-mode-plan.js`; `node --test scripts/validate-knee-hand-coordinator.js scripts/validate-knee-hand-sequence.js`; complete `npm test` (normal check, unit chain and public integration); `npm run test:browser` (existing Chromium SDK runner); `git diff --check`. No tests weakened, disabled or replaced. C19's additional reservation regressions are inherited intact, alongside the three existing combined Mixed regressions. No proof framework, UI, assembly, foreign checkout, current0.1.3 or legacy-leg fallback edits.
 
-Source changes relative84fc2c2: only src/session-coordinator.js, scripts/validate-knee-hand-coordinator.js and README.md from C19, plus this plan and current test-count wording. Publish coherent merge to origin review/mixed-knee-coordinator; keep child .1.3 OPEN for parent's next executable check: repeat the existing paired public producer→binary-loaded-v2→composer/One-hand→combined SDK seven-case boundary on the new pin. Parent owns its separate approved real-store import lane. These synthetic source/browser results are not assembled, calibrated-device or installed acceptance.
+Source changes relative84fc2c2: only src/session-coordinator.js, scripts/validate-knee-hand-coordinator.js and README.md from C19, plus this plan and current test-count wording. Coherent runtime merge495c70c0b546fa37821471980be73fdc9dff1083 was pushed/verified at origin review/mixed-knee-coordinator. Parent owns its separate approved real-store import lane. These synthetic source/browser results are not assembled, calibrated-device or installed acceptance.
+
+### Parent paired QA complete — 2026-12-04 04:36 ET
+
+Parent reports bash214 exited0 on exact495c70c0b546fa37821471980be73fdc9dff1083. The existing six normal/VR cases were rerun with actual retained29-second audio bytes, followed by the existing joint Mixed case: exact10-second mode cut,23.317-second knee, ordinary hits, equipment identity and clean seeks. All seven passed; no duplicate, retimed or inactive judgement was observed. Analysis, runtime geometry and equipment remain synthetic; this is SOURCE boundary evidence, not installed or calibration proof.
+
+Only this plan changed for closeout; runtime source/tests were not edited or rerun. Assigned coder closes only its own child aerobeat-web-assembly-vzbl.1.3 with this exact source/parent-QA evidence and pushes Dolt. Parent .1, closed .1.2 and separate real-store .5 remain untouched.
