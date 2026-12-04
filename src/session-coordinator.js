@@ -62,7 +62,7 @@ const CHECKPOINT_ACTIONS = Object.freeze(["guard", "squat", "weave_left", "weave
 /** @type {readonly string[]} */
 const PUNCH_ACTIONS = Object.freeze(["straight_left", "straight_right", "hook_left", "hook_right", "uppercut_left", "uppercut_right"]);
 /** @type {readonly string[]} */
-const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "knee_drop_upper_body_v1", "no_obstacles", "no_squats", "no_weaves", "obstacle_visual_only"]);
+const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "knee_drop_upper_body_v1", "no_obstacles", "no_bombs", "no_squats", "no_weaves", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"]);
 
 /**
  * @typedef {Object} GameplayCoordinatorOptions
@@ -508,7 +508,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         timelinePositionMs = clock.positionMs;
         if (nextInteraction !== null && state === "playing") activateVisualTestInteraction(nextInteraction, interactionTransition);
         if (productionJudgementEnabled()) {
-          const handSequenceOnly = nextEquipmentPoses.size !== 2 && singletonKneeHandRole(timelinePositionMs) !== null;
+          const handSequenceOnly = requiredEquipmentRoles().length === 2 && nextEquipmentPoses.size !== 2 && singletonKneeHandRole(timelinePositionMs) !== null;
           if (handSequenceOnly) {
             // This is not an OBB observation: do not create equipment or bridge ordinary sweep history.
             clearColliderSamples(); leftWristBaselineRequired = true; rightWristBaselineRequired = true;
@@ -985,13 +985,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const activelyEvaluating = enteredState === "playing" && clock.playing && clock.positionMs >= timelinePositionMs && (sessionPurpose === "play" || interaction !== null) && !playSafetyPauseFrame && hasRequiredLeaseSnapshot(nextLease ?? leaseSnapshot);
     const singletonRole = singletonKneeHandRole(clock.positionMs);
     if (value === undefined) {
-      if (isIdleColliderPublication(normalizedInput, new Map()) || singletonRole !== null && normalizedInput?.candidate === null) return new Map();
+      if (isIdleColliderPublication(normalizedInput, new Map()) || requiredEquipmentRoles().length === 2 && singletonRole !== null && normalizedInput?.candidate === null) return new Map();
       if (activelyEvaluating) throw gameplayError("equipment_poses_invalid", "Active collider evaluation requires exact equipment poses");
       return new Map();
     }
     const copy = cloneGameplayData(value, "equipment_poses_invalid", 128);
-    const handSequenceOnly = singletonRole !== null && Array.isArray(copy) && copy.length === 1;
-    if (!Array.isArray(copy) || copy.length !== 2 && !handSequenceOnly) throw gameplayError("equipment_poses_invalid", "Equipment poses require exactly one left and one right wrist pose, except the chosen wrist in a reserved singleton knee frame");
+    const requiredRoles = requiredEquipmentRoles();
+    const handSequenceOnly = requiredRoles.length === 2 && singletonRole !== null && Array.isArray(copy) && copy.length === 1;
+    if (!Array.isArray(copy) || copy.length !== requiredRoles.length && !handSequenceOnly) throw gameplayError("equipment_poses_invalid", requiredRoles.length === 2 ? "Equipment poses require exactly one left and one right wrist pose, except the chosen wrist in a reserved singleton knee frame" : "Equipment poses must match the selected run's measured hand roles");
     const poses = new Map();
     for (const entry of copy) {
       if (!isResolvedEquipmentPose(entry)) throw gameplayError("equipment_poses_invalid", "Equipment pose does not satisfy the resolved pose contract");
@@ -999,7 +1000,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (poses.has(pose.role)) throw gameplayError("equipment_poses_invalid", "Equipment pose roles must be unique");
       poses.set(pose.role, pose);
     }
-    if (handSequenceOnly ? !poses.has(/** @type {string} */ (singletonRole)) : !poses.has("left_wrist") || !poses.has("right_wrist")) throw gameplayError("equipment_poses_invalid", "Equipment pose roles must match the ordinary pair or reserved singleton hand");
+    if (handSequenceOnly ? !poses.has(/** @type {string} */ (singletonRole)) : requiredRoles.some((role) => !poses.has(role))) throw gameplayError("equipment_poses_invalid", "Equipment poses require every selected hand role or the reserved singleton hand");
     if (!activelyEvaluating || isIdleColliderPublication(normalizedInput, poses)) return poses;
     if (normalizedInput === null || normalizedInput.candidate === null) throw gameplayError("equipment_poses_invalid", "Active collider equipment poses require current measured evidence");
     const expectedMode = variant?.mode;
@@ -1041,7 +1042,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // poses still need the accepted anchor/mode/config. Their valid rotation or
     // scale may evolve on render ticks, but cannot add evidence or score here.
     if (candidate === null && poses.size === 0) return true;
-    return poses.size === 2 && [...poses].every(([role, pose]) => {
+    return poses.size === requiredEquipmentRoles().length && [...poses].every(([role, pose]) => {
       const accepted = prior.poses.get(role);
       const sample = role === "left_wrist" ? previousLeftWristSample : previousRightWristSample;
       return accepted !== undefined && sample !== null && pose.mode === accepted.mode && pose.geometryIdentity === accepted.geometryIdentity && pose.configIdentity.value === accepted.configIdentity.value && Math.abs(pose.anchor.x - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(pose.anchor.y - sample.sy) <= equipmentPoseAnchorEpsilonWu && anchorDepthAccepted(pose.anchor.z);
@@ -1056,9 +1057,17 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function activateEquipmentPoses(poses) {
     if (colliderIdleFrame) return;
     if (variant?.rulesetId !== FLOW_COLLIDER_RULESET && !isBoxingColliderRuleset(variant?.rulesetId)) { frameEquipmentPoses = new Map(); return; }
-    if (poses.size !== 2) throw gameplayError("equipment_poses_invalid", "Collider evaluation requires exact equipment poses");
+    const requiredRoles = requiredEquipmentRoles();
+    if (poses.size !== requiredRoles.length || requiredRoles.some((role) => !poses.has(role))) throw gameplayError("equipment_poses_invalid", "Collider evaluation requires exact selected-hand poses");
     frameEquipmentPoses = poses;
-    if (equipmentConfigIdentityValue === null) equipmentConfigIdentityValue = /** @type {AeroResolvedEquipmentPose} */ (poses.get("left_wrist")).configIdentity.value;
+    if (equipmentConfigIdentityValue === null) equipmentConfigIdentityValue = /** @type {AeroResolvedEquipmentPose} */ (poses.get(requiredRoles[0])).configIdentity.value;
+  }
+
+  /** Only chart-bound chosen-hand runs can omit the inactive measured pose. @returns {readonly ("left_wrist" | "right_wrist")[]} */
+  function requiredEquipmentRoles() {
+    if (variant?.modifierIds.includes("one_handed_left")) return ["left_wrist"];
+    if (variant?.modifierIds.includes("one_handed_right")) return ["right_wrist"];
+    return ["left_wrist", "right_wrist"];
   }
 
   /** @param {"left_wrist" | "right_wrist"} role */
@@ -1592,8 +1601,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function evaluateFlowColliderNotesAndBombs() {
     if (colliderIdleFrame) { finalizeColliderEvents(); return; }
     if (!variant || variant.rulesetId !== FLOW_COLLIDER_RULESET || !latestEvidence || !lastInput) { finalizeColliderEvents(); return; }
-    const left = measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "left_wrist", timelinePositionMs, timestampMs);
-    const right = measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "right_wrist", timelinePositionMs, timestampMs);
+    const left = requiredEquipmentRoles().includes("left_wrist") ? measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "left_wrist", timelinePositionMs, timestampMs) : null;
+    const right = requiredEquipmentRoles().includes("right_wrist") ? measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "right_wrist", timelinePositionMs, timestampMs) : null;
     const validSample = left ?? right;
     if (!validSample || validSample.calibrationId !== calibrationId) { clearColliderSamples(); finalizeColliderEvents(); return; }
     /* F4 (0.0.60): a frozen frame re-publishes ONE held frame, repeating its
@@ -1869,8 +1878,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // collision-mode only and must not veto a pose Count. Late-window misses
     // still finalize through the shared path in both modes.
     if (boxingColliderSettings.guardCountMode === "gesture") { evaluateBoxingColliderGestureFrames(); finalizeBoxingColliderEvents(); return; }
-    const left = measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "left_wrist", timelinePositionMs, timestampMs);
-    const right = measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "right_wrist", timelinePositionMs, timestampMs);
+    const left = requiredEquipmentRoles().includes("left_wrist") ? measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "left_wrist", timelinePositionMs, timestampMs) : null;
+    const right = requiredEquipmentRoles().includes("right_wrist") ? measuredColliderSample(/** @type {DataRecord} */ (latestEvidence), lastInput, "right_wrist", timelinePositionMs, timestampMs) : null;
     const validSample = left ?? right;
     if (!validSample || validSample.calibrationId !== calibrationId) { clearColliderSamples(); finalizeBoxingColliderEvents(); return; }
     /* F4 (0.0.60): frozen frames use (calibrationId, frozenTickId) as their
@@ -2403,8 +2412,11 @@ function normalizeVariant(value) {
   if (modifierIds.includes("no_obstacles") && modifierIds.includes("obstacle_visual_only")) throw gameplayError("modifier_ids_invalid", "Obstacle accessibility modes conflict");
   if (new Set(modifierIds).size !== modifierIds.length || [...modifierIds].sort(compareCodePoints).some((entry, index) => entry !== modifierIds[index]) || modifierIds.some((entry) => !SUPPORTED_MODIFIERS.includes(entry))) throw gameplayError("modifier_ids_invalid", "Modifier identity must be supported, sorted and unique");
   if (typeof record.ranked !== "boolean") throw gameplayError("variant_rank_invalid", "Variant ranked identity must be boolean");
-  const obstacleAssist = modifierIds.includes("no_obstacles") || modifierIds.includes("obstacle_visual_only");
-  if (obstacleAssist && (record.ranked !== false || record.localOnly !== true)) throw gameplayError("variant_rank_invalid", "Obstacle accessibility variants must be unranked and local-only");
+  if (mode !== "flow" && modifierIds.includes("no_bombs")) throw gameplayError("modifier_ids_invalid", "No Bombs is available only for Flow");
+  if (modifierIds.includes("one_handed_left") && modifierIds.includes("one_handed_right")) throw gameplayError("modifier_ids_invalid", "Chosen-hand modes conflict");
+  if (modifierIds.includes("speed_slow") && modifierIds.includes("speed_fast")) throw gameplayError("modifier_ids_invalid", "Speed modes conflict");
+  const runtimeAssist = modifierIds.some((id) => ["no_obstacles", "no_bombs", "obstacle_visual_only", "seated", "one_handed_left", "one_handed_right", "mirror", "speed_slow", "speed_fast"].includes(id));
+  if (runtimeAssist && (record.ranked !== false || record.localOnly !== true)) throw gameplayError("variant_rank_invalid", "Runtime modified variants must be unranked and local-only");
   const provenance = record.provenance === undefined ? null : cloneGameplayData(record.provenance);
   if (isPlainRecord(provenance) && provenance.kind === "composite" && record.ranked) throw gameplayError("variant_rank_invalid", "Runtime composite variants must be unranked");
   const mapHash = cloneGameplayData(record.mapHash, "map_hash_invalid");

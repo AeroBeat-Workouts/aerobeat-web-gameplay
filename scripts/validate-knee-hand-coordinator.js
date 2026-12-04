@@ -21,9 +21,14 @@ function evidence(song, y = 2, options = {}) {
 }
 function input(sample, options = {}) { return { sourceIdentity: options.sourceIdentity ?? "camera", calibration: { calibrationId: options.calibrationId ?? sample?.calibrationId ?? "cal", readiness: "countdown" }, tracking: { gameplayPaused: options.loss === true, freshCalibrationRequired: options.loss === true }, countdownFrozen: false, latestEvidence: sample, straightQualifications: [] }; }
 function poses(sample) { return ["left_wrist", "right_wrist"].filter(role => sample.anchors.some(a => a.anchor === role)).map(role => { const a = sample.anchors.find(a => a.anchor === role); return { role, mode: "boxing", anchor: { x: 4 * a.x - .5, y: 2.5 - 3 * a.y, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/glove_obb_v1", configIdentity: equipmentIdentity }; }); }
-function ready(events = [action()], knee = true) {
+function ready(events = [action()], knee = true, modifiers = []) {
   const c = createAeroGameplaySessionCoordinator({ sessionId: "knee-real-coordinator", countdownStepMs: 1 });
-  c.configureContent(configuration(events, knee));
+  const config = configuration(events, knee);
+  if (modifiers.length > 0) {
+    config.selectedVariant.modifierIds = [...config.selectedVariant.modifierIds, ...modifiers].sort();
+    config.selectedVariant.scoreIdentityHash = hash("d");
+  }
+  c.configureContent(config);
   c.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
   assert.equal(c.requestStart(0).accepted, true);
   for (const t of [1, 2, 3]) c.advance({ timestampMs: t, clock: clock(0, false) });
@@ -76,6 +81,43 @@ test("explicit singleton scores with only chosen measured wrist and pose, withou
     assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
     assert.equal(c.getScorePartitions()[0].hits, 1); assert.equal(c.getScorePartitions()[0].score, 100);
     send(c, 1010, 0, { onlyHand: hand }); assert.equal(c.getJudgements().length, 1);
+  }
+});
+
+test("global chosen-hand profile scores ordinary events outside reservation and the full explicit knee sequence", () => {
+  for (const hand of ["left", "right"]) {
+    const ordinary = { ...punch(), type: `straight_${hand}`, spatialTarget: { targetCell: hand === "left" ? 5 : 6, acceptedSubcells: [], sourceCell: -1 } };
+    const before = { ...ordinary, eventId: "before-reservation", centerTimestampMs: 50 };
+    const c = ready([before, action([hand]), ordinary], true, [`one_handed_${hand}`]);
+    for (const t of [40, 50]) send(c, t, 1, { onlyHand: hand });
+    assert.deepEqual(results(c), [["before-reservation", "hit"]], "global policy works before any metadata reservation");
+    assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+    for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
+      const sample = send(c, t, t <= 600 ? 2 : 2 - (t - 600) / 200, { onlyHand: hand });
+      assert.deepEqual(sample.anchors.filter(a => a.anchor.endsWith("_wrist")).map(a => a.anchor), [`${hand}_wrist`]);
+      assert.deepEqual(poses(sample).map(p => p.role), [`${hand}_wrist`]);
+      assert.equal(c.getSnapshot().session.state, "playing");
+      assert.equal(c.getSnapshot().safety.ready, true);
+    }
+    assert.deepEqual(results(c), [["before-reservation", "hit"], ["planner-stable-drop-left", "hit"]]);
+    for (const t of [1590, 1600]) send(c, t, 1, { onlyHand: hand });
+    assert.deepEqual(results(c), [["before-reservation", "hit"], ["planner-stable-drop-left", "hit"], ["normal-punch", "hit"]]);
+    assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+    const partitions = c.getScorePartitions(); assert.equal(partitions.length, 1);
+    assert.equal(partitions[0].hits, 3); assert.equal(partitions[0].score, 500, "existing combo multipliers: 100 + 200 + 200");
+    assert.deepEqual(partitions[0].modifierIds, ["knee_drop_upper_body_v1", `one_handed_${hand}`]);
+    assert.deepEqual(partitions[0].scoreIdentityHash, hash("d"));
+    send(c, 1610, 1, { onlyHand: hand }); assert.equal(c.getJudgements().length, 3);
+  }
+});
+
+test("metadata singleton cannot override an opposite global chosen-hand policy", () => {
+  for (const hand of ["left", "right"]) {
+    const other = hand === "left" ? "right" : "left";
+    const c = ready([action([other])], true, [`one_handed_${hand}`]);
+    const before = c.getSnapshot();
+    assert.throws(() => send(c, 100, 2, { onlyHand: other }), { code: "equipment_poses_invalid" });
+    assert.equal(c.getSnapshot(), before);
   }
 });
 
