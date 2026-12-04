@@ -34,8 +34,9 @@ function configured(overrides = {}) {
   game.configureAuthoredModePlan({ ...configuration(), ...overrides });
   return game;
 }
-function ready() {
+function ready(headingPlan = null) {
   const game = configured();
+  if (headingPlan) game.configureAuthoredHeadingPlan(headingPlan);
   game.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
   assert.equal(game.requestStart(0).accepted, true);
   for (const t of [1, 2, 3]) game.advance({ timestampMs: t, clock: clock(0, false) });
@@ -152,4 +153,140 @@ const initialSource = JSON.stringify(configuration());
   assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
   game.destroy();
 }
-console.log("Authored Mixed coordinator checks passed: actual hits, partitions, cuts, invalid-frame atomicity, skipped-segment misses, seek/reset and legacy exit.");
+// Hand-authored producer plans use their real authored candidate kind. Keep
+// every other existing Mixed admission predicate and unknown-kind rejection.
+{
+  const manualMixed = { ...plan, transitions: plan.transitions.map((t, i) => ({ ...t, id: `mixed:authored:manual-${i}`, sourceCandidateId: `manual-${i}`, sourceCandidateKind: "authored" })) };
+  const source = JSON.stringify(manualMixed);
+  const game = configured({ plan: manualMixed });
+  assert.equal(game.getSnapshot().authoredModePlan.currentMode, "flow");
+  game.seekTo(3000); assert.equal(game.getSnapshot().authoredModePlan.currentMode, "boxing");
+  game.seekTo(7000); assert.equal(game.getSnapshot().authoredModePlan.currentMode, "flow");
+  const before = game.getSnapshot();
+  const unknownKind = { ...manualMixed, transitions: manualMixed.transitions.map((t, i) => i === 0 ? { ...t, sourceCandidateKind: "unknown" } : t) };
+  assert.throws(() => game.configureAuthoredModePlan({ ...configuration(), plan: unknownKind }), { code: "authored_mode_plan_invalid" });
+  assert.equal(game.getSnapshot(), before, "unknown kind cannot partially replace a real manual Mixed plan");
+  assert.equal(JSON.stringify(manualMixed), source);
+  game.destroy();
+}
+
+// The actual closed ninety planner sequence, not a string heading or an
+// effective-time alias. Reuse the measured Mixed fixtures above unchanged.
+function ninety(cuts = [3000, 7000, 11000, 13000]) {
+  const completeCuts = [...cuts];
+  while (completeCuts.length % 4) completeCuts.push(20000 + completeCuts.length * 2000);
+  return { variant: "ninety", initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: completeCuts.map((cutTimeMs, i) => ({ id: `ninety:authored:section-${i}`, sourceCandidateId: `section-${i}`, sourceCandidateKind: "authored", cueTimeMs: cutTimeMs - 100, cutTimeMs, authoredBeat: cutTimeMs / 500, state: { clockPosition: [1, 2, 1, 12, 11, 10, 11, 12][i % 8], headingDegrees: [30, 60, 30, 0, 330, 300, 330, 0][i % 8] } })) };
+}
+const heading = game => game.getSnapshot().authoredHeadingPlan;
+{
+  const source = ninety();
+  const beforeSource = JSON.stringify(source);
+  const game = ready(source);
+  assert.deepEqual(heading(game).currentState, { clockPosition: 12, headingDegrees: 0 });
+  play(game, 4, 2996);
+  send(game, 2999);
+  assert.equal(heading(game).cursor, 0);
+  const before = game.getSnapshot();
+  assert.throws(() => send(game, 3000, "flow"), { code: "equipment_poses_invalid" });
+  assert.equal(game.getSnapshot(), before, "invalid incoming equipment must not consume heading or mode cut");
+  const earned = JSON.stringify(game.getJudgements());
+  send(game, 3000);
+  assert.deepEqual(heading(game).currentState, { clockPosition: 1, headingDegrees: 30 });
+  assert.equal(heading(game).segmentStartMs, 3000);
+  assert.equal(heading(game).nextTransition.cutTimeMs, 7000);
+  assert.equal(JSON.stringify(game.getJudgements()), earned);
+  assert.equal(game.getSnapshot().session.calibrationId, "cal-1");
+  assert.equal(game.getSnapshot().saberWristHistory.left_wrist, null, "cut cannot bridge old projected wrist coordinates");
+  play(game, 3016, 6992);
+  send(game, 7000);
+  play(game, 7016, 10100);
+  assert.deepEqual(rows(game), [["flow-first", "hit"], ["boxing-middle", "hit"], ["flow-last", "hit"]]);
+  assert.equal(game.getScorePartitions().length, 2);
+  assert.equal(heading(game).currentState.headingDegrees, 60);
+  assert.equal(JSON.stringify(source), beforeSource);
+  assert.equal(Object.isFrozen(heading(game).currentState), true);
+  game.seekTo(7000); assert.equal(heading(game).cursor, 2); assert.equal(game.getJudgements().length, 0);
+  game.seekTo(6999); assert.equal(heading(game).cursor, 1);
+  game.seekTo(2999); assert.equal(heading(game).cursor, 0);
+  game.pause(10200);
+  game.synchronizePausedClock({ timestampMs: 10201, clock: clock(7000, false) });
+  assert.equal(heading(game).cursor, 2);
+  game.synchronizePausedClock({ timestampMs: 10202, clock: clock(0, false) });
+  assert.equal(heading(game).cursor, 0);
+  game.requestStart(10203, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" }); assert.equal(heading(game).cursor, 0);
+  game.reset(10204); assert.equal(heading(game).cursor, 0);
+  game.configureAuthoredModePlan(configuration()); assert.equal(heading(game), null);
+  game.configureAuthoredHeadingPlan(source);
+  game.configureContent(flowConfiguration); assert.equal(heading(game), null);
+  game.destroy();
+}
+{
+  // Entirely skipped headings do not invent hits or drop selected events.
+  const game = ready(ninety());
+  send(game, 8000);
+  assert.equal(heading(game).cursor, 2);
+  assert.deepEqual(rows(game), [["flow-first", "miss"], ["boxing-middle", "miss"]]);
+  game.destroy();
+}
+{
+  const game = configured({ flowConfiguration: { ...flowConfiguration, resolvedEvents: [...flowConfiguration.resolvedEvents, event(flow, "inactive-at-heading-cut", 6500)] } });
+  // The inactive Flow event exactly at 6500 is not a selected Mixed demand.
+  // Boxing's selected note has expired, so this heading cut is genuinely safe.
+  game.configureAuthoredHeadingPlan(ninety([6500]));
+  const before = game.getSnapshot();
+  const changedFirst = (fields) => ({ ...ninety(), transitions: ninety().transitions.map((t, i) => i === 0 ? { ...t, ...fields } : t) });
+  for (const bad of [
+    { ...ninety(), variant: "full-circle" },
+    { ...ninety(), initialState: { clockPosition: "12", headingDegrees: 0 } },
+    { ...ninety(), initialState: { clockPosition: 12, headingDegrees: 0, mode: "flow" } },
+    { ...ninety(), effectiveTimeMs: 3000 },
+    changedFirst({ state: { clockPosition: 1, headingDegrees: "30" } }),
+    changedFirst({ cueTimeMs: 3001 }),
+    changedFirst({ cutTimeMs: undefined }),
+    changedFirst({ id: "noncanonical" }),
+    changedFirst({ authoredBeat: Number.MAX_SAFE_INTEGER + 1 }),
+    changedFirst({ authoredBeat: 15 }),
+    { ...ninety(), transitions: ninety().transitions.slice(0, 1) },
+    { ...ninety(), transitions: ninety().transitions.map((t, i) => i === 1 ? { ...t, id: ninety().transitions[0].id, sourceCandidateId: ninety().transitions[0].sourceCandidateId } : t) },
+    ninety([3000, 3000]), ninety([1000]), ninety([2000]), ninety([4820]), ninety([6000])
+  ]) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(bad));
+    assert.equal(game.getSnapshot(), before, "bad heading plans reject transactionally");
+  }
+  // Single-mode charts enforce their own actual selected event windows.
+  game.configureContent(flowConfiguration);
+  assert.throws(() => game.configureAuthoredHeadingPlan(ninety([5000])), { code: "authored_heading_cut_unsafe" });
+  game.configureAuthoredHeadingPlan(ninety([]));
+  assert.equal(heading(game).nextTransition, null);
+  game.destroy();
+}
+{
+  // A heading-only cut must reset sweeps even when the mode remains Flow.
+  const game = ready(ninety([2500, 6500]));
+  play(game, 4, 2484);
+  send(game, 2500, "flow");
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  assert.equal(heading(game).cursor, 1);
+  assert.deepEqual(game.getSnapshot().saberWristHistory.left_wrist, [], "incoming Flow evidence sees no pre-cut history");
+  assert.deepEqual(rows(game), [["flow-first", "hit"]]);
+  assert.throws(() => game.configureAuthoredHeadingPlan(ninety()), { code: "authored_heading_plan_locked" });
+  game.pause(2600);
+  game.advance({ timestampMs: 2700, clock: clock(7000, false) });
+  assert.equal(heading(game).cursor, 1, "ordinary paused advance cannot seek heading");
+  game.destroy();
+}
+{
+  const game = configured();
+  const source = ninety([11000, 13000, 15000, 17000, 19000, 21000, 23000, 25000]);
+  source.transitions[0].sourceCandidateId = "a".repeat(256);
+  source.transitions[0].id = `ninety:authored:${source.transitions[0].sourceCandidateId}`;
+  game.configureAuthoredHeadingPlan(source);
+  for (const cut of source.transitions) {
+    game.seekTo(cut.cutTimeMs);
+    assert.deepEqual(heading(game).currentState, cut.state);
+  }
+  assert.equal(heading(game).currentState.headingDegrees, 0, "both complete clockwise and counterclockwise excursions return forward");
+  assert.equal(heading(game).nextTransition, null);
+  game.destroy();
+}
+console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart and ordinary exit.");

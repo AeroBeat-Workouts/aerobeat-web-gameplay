@@ -71,6 +71,44 @@ function mixedSend(c, song) {
   return c.advance({ timestampMs: song + 10, clock: clock(song), input: input(sample), equipmentPoses: equipment });
 }
 
+const headingPlan = (cuts = [50, 1300, 3000, 4000]) => ({ variant: "ninety", initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: cuts.map((cutTimeMs, i) => ({ id: `ninety:authored:heading-${i}`, sourceCandidateId: `heading-${i}`, sourceCandidateKind: "authored", cueTimeMs: cutTimeMs, cutTimeMs, authoredBeat: i + 1, state: { clockPosition: [1, 2, 1, 12][i], headingDegrees: [30, 60, 30, 0][i] } })) });
+
+test("Heading rejects the full canonical knee preparation/recovery interval transactionally", () => {
+  for (const mixed of [false, true]) {
+    const c = createAeroGameplaySessionCoordinator({ sessionId: `heading-knee-safety-${mixed}` });
+    if (mixed) c.configureAuthoredModePlan(mixedConfiguration());
+    else c.configureContent(configuration([action()]));
+    c.configureAuthoredHeadingPlan(headingPlan());
+    const before = c.getSnapshot();
+    for (const cut of [100, 150, 600, 1000, 1199, 1200]) {
+      assert.throws(() => c.configureAuthoredHeadingPlan(headingPlan([cut, 1400, 3000, 4000])), { code: "authored_heading_cut_unsafe" });
+      assert.equal(c.getSnapshot(), before);
+    }
+    c.destroy();
+  }
+});
+
+test("A heading-only cut retains future native knee scoring and does not acquire or duplicate progress", () => {
+  const c = createAeroGameplaySessionCoordinator({ sessionId: "heading-native-knee", countdownStepMs: 1 });
+  c.configureContent(configuration([action()]));
+  c.configureAuthoredHeadingPlan(headingPlan());
+  c.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  assert.equal(c.requestStart(0).accepted, true);
+  for (const t of [1, 2, 3]) c.advance({ timestampMs: t, clock: clock(0, false) });
+  send(c, 50);
+  assert.equal(c.getSnapshot().authoredHeadingPlan.cursor, 1);
+  assert.deepEqual(results(c), []);
+  hold(c); descend(c);
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
+  const earned = JSON.stringify(c.getJudgements());
+  send(c, 1300);
+  assert.equal(c.getSnapshot().authoredHeadingPlan.cursor, 2);
+  assert.equal(JSON.stringify(c.getJudgements()), earned);
+  assert.equal(c.getSnapshot().session.calibrationId, "cal");
+  assert.equal(c.getScorePartitions().length, 1);
+  c.destroy();
+});
+
 test("Mixed selects and scores typed knee state with the incoming global chosen hand, then restores Flow", () => {
   for (const hand of ["left", "right"]) {
     const c = mixedReady([hand], [`one_handed_${hand}`]);

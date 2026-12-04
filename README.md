@@ -87,6 +87,14 @@ Before `advance`, choose incoming equipment from the **same full baked plan and 
 
 Explicit seeks retain the existing clean-scrub behavior, rebuilding the authored mode and clearing run outcomes. Reset starts at the initial mode. `configureContent` exits authored mode. `applyLiveChartSwap` remains the existing same-mode operation; it is not the cross-mode mechanism. This source API does not install a UI, load a sidecar implicitly into strict song packages, or constitute assembled Mixed acceptance.
 
+### Authored ninety heading
+
+After configuring content or Mixed, call `configureAuthoredHeadingPlan(ninetyPlan)` before Start. Pass the actual closed planner record, including `variant: "ninety"`, numeric `{clockPosition, headingDegrees}` states and authored `cueTimeMs`/`cutTimeMs` transitions. `section`, `drop` and hand-authored `authored` candidates are supported by both authored APIs. Unknown kinds and unsafe cuts reject; the SDK never shifts cuts or removes selected targets.
+
+The audio clock selects the incoming heading at its cut time. Snapshot `authoredHeadingPlan` is null for ordinary songs, otherwise `{variant, currentState, cursor, segmentStartMs, nextTransition}`. Heading cuts clear incompatible evidence and collision continuity before scoring, without recalibration or losing earned outcomes. Full event activity and late judgement windows, including knee preparation and recovery, must remain clear. In Mixed, only the actual selected chart segments constrain these cuts.
+
+Assembly must project real controller evidence prospectively from the same plan and frame audio time, then transform the visible lane into the matching fixed world. This SDK does not rotate the headset or world. Seek and restart reconstruct the authored state; configuring ordinary content or a new Mixed plan clears the heading plan. Source tests do not establish assembled VR or physical-device acceptance.
+
 ### Combined Mixed / typed-knee SDK source checkpoint
 
 This isolated source combines the authored-mode history through `0456578` with C19's typed upper-body knee and global One-hand history through `a75caa5`. Segment selection rebuilds the selected chart's private knee reducers. Safe cuts exclude the complete canonical preparation-through-recovery interval; skipped Boxing segments finalize real knee misses into the prebound Boxing equipment partition. Incoming equipment validation uses the incoming chart's chosen-hand policy and singleton reservation before committing a cut. Canonical hands/phases, chart binding, runtime-only trails/tolerances, normal knee score routing and ordinary-note timing are unchanged.
