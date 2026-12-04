@@ -338,9 +338,11 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (!isEquipmentConfigIdentity(equipmentConfigIdentities.flow) || !isEquipmentConfigIdentity(equipmentConfigIdentities.boxing)) throw gameplayError("authored_mode_plan_invalid", "Authored collider charts require both run-locked equipment identities");
     const nextOptions = normalizeContentConfigurationOptions(options);
     const plan = requireRecord(source.plan, "authored_mode_plan_invalid", 1500000);
-    requireDataRecordFields(plan, "authored_mode_plan_invalid", ["variant", "initialState", "transitions"]);
+    requireDataRecordFields(plan, "authored_mode_plan_invalid", ["variant", "initialState", "transitions", "cueDurationMs"]);
     const initial = requireDataRecordFields(plan.initialState, "authored_mode_plan_invalid", ["mode"]);
     if (plan.variant !== "mixed" || initial.mode !== "flow" || !Array.isArray(plan.transitions)) throw gameplayError("authored_mode_plan_invalid", "Expected a Mixed plan starting in Flow");
+    const cueDurationMs = Object.hasOwn(plan, "cueDurationMs") ? requireNonNegativeNumber(plan.cueDurationMs, "authored_mode_plan_invalid") : null;
+    if (cueDurationMs === 0) throw gameplayError("authored_mode_plan_invalid", "Cue duration must be positive");
     const flow = normalizeContentConfiguration(source.flowConfiguration);
     const boxing = normalizeContentConfiguration(source.boxingConfiguration);
     if (flow.nextVariant.mode !== "flow" || boxing.nextVariant.mode !== "boxing" || flow.nextPackageId !== boxing.nextPackageId) throw gameplayError("authored_mode_plan_invalid", "Authored charts must share a package and have the correct modes");
@@ -357,7 +359,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       requireNonNegativeNumber(transition.authoredBeat, "authored_mode_plan_invalid");
       const nextState = requireDataRecordFields(transition.state, "authored_mode_plan_invalid", ["mode"]);
       const nextMode = mode === "flow" ? "boxing" : "flow";
-      if (ids.has(id) || cut <= previousCut || cue > cut || (transition.sourceCandidateKind !== "section" && transition.sourceCandidateKind !== "drop" && transition.sourceCandidateKind !== "authored") || nextState.mode !== nextMode) throw gameplayError("authored_mode_plan_invalid", "Expected unique chronological alternating mode cuts");
+      if (ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || (transition.sourceCandidateKind !== "section" && transition.sourceCandidateKind !== "drop" && transition.sourceCandidateKind !== "authored") || nextState.mode !== nextMode) throw gameplayError("authored_mode_plan_invalid", "Expected unique chronological alternating mode cuts");
       ids.add(id); cuts.push(cut); previousCut = cut; mode = nextMode;
     }
     const selectedIds = new Set();
@@ -385,14 +387,27 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (state !== "idle" && state !== "calibrating" && state !== "completed") throw gameplayError("authored_heading_plan_locked", "Authored heading plans are configured between runs");
     const code = "authored_heading_plan_invalid";
     const plan = requireRecord(value, code, 1500000);
-    requireDataRecordFields(plan, code, ["variant", "initialState", "transitions"]);
-    if (plan.variant !== "ninety" || !Array.isArray(plan.transitions) || plan.transitions.length > 4096 || plan.transitions.length % 4 !== 0) throw gameplayError(code, "Expected a closed ninety plan");
+    requireDataRecordFields(plan, code, ["variant", "initialState", "transitions", "cueDurationMs"]);
+    if (plan.variant !== "ninety" || !Array.isArray(plan.transitions) || plan.transitions.length > 4096) throw gameplayError(code, "Expected a closed ninety plan");
+    const cueDurationMs = Object.hasOwn(plan, "cueDurationMs") ? requireNonNegativeNumber(plan.cueDurationMs, code) : null;
+    if (cueDurationMs === 0) throw gameplayError(code, "Cue duration must be positive");
+    const authoredRoute = plan.transitions.length > 0 && plan.transitions.every(transition => transition?.sourceCandidateKind === "authored");
+    if (!authoredRoute && plan.transitions.length % 4 !== 0) throw gameplayError(code, "Expected a complete detected ninety excursion");
     const offsets = [0, 1, 2, 1, 0, -1, -2, -1];
+    let previousPosition = 0;
     /** @param {unknown} value @param {number} index */
     function validateHeadingState(value, index) {
       const heading = requireDataRecordFields(value, code, ["clockPosition", "headingDegrees"]);
-      const position = (offsets[index % offsets.length] + 12) % 12;
-      if (heading.clockPosition !== (position || 12) || heading.headingDegrees !== position * 30) throw gameplayError(code, "Expected the planner's numeric clockwise thirty-degree state sequence");
+      if (authoredRoute) {
+        if (![10, 11, 12, 1, 2].includes(heading.clockPosition)) throw gameplayError(code, "Expected a numeric authored clock within10 through2");
+        const position = heading.clockPosition === 12 ? 0 : Number(heading.clockPosition);
+        const distance = Math.abs(position - previousPosition);
+        if (heading.headingDegrees !== position * 30 || (index === 0 ? position !== 0 : Math.min(distance, 12 - distance) !== 1) || (index === plan.transitions.length && position !== 0)) throw gameplayError(code, "Expected adjacent authored thirty-degree steps within clocks10 through2 ending forward12");
+        previousPosition = position;
+      } else {
+        const position = (offsets[index % offsets.length] + 12) % 12;
+        if (heading.clockPosition !== (position || 12) || heading.headingDegrees !== position * 30) throw gameplayError(code, "Expected the planner's numeric clockwise thirty-degree state sequence");
+      }
     }
     validateHeadingState(plan.initialState, 0);
     let previousCut = -1;
@@ -406,7 +421,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       const cue = requireNonNegativeNumber(transition.cueTimeMs, code);
       const cut = requireNonNegativeNumber(transition.cutTimeMs, code);
       const beat = requireNonNegativeNumber(transition.authoredBeat, code);
-      if (typeof id !== "string" || id.length > 280 || id !== `ninety:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
+      if (typeof id !== "string" || id.length > 280 || id !== `ninety:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
       validateHeadingState(transition.state, index + 1);
       ids.add(id); cuts.push(cut); previousCut = cut; previousBeat = beat;
     }

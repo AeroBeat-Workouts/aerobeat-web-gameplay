@@ -289,4 +289,105 @@ const heading = game => game.getSnapshot().authoredHeadingPlan;
   assert.equal(heading(game).nextTransition, null);
   game.destroy();
 }
-console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart and ordinary exit.");
+// Approved native Start contract: optional per-plan duration and manual adjacent
+// thirty-degree turns. These remain synthetic tests through the exported SDK.
+const withCueDuration = (source, cueDurationMs) => ({ ...source, cueDurationMs, transitions: source.transitions.map(t => ({ ...t, cueTimeMs: t.cutTimeMs - cueDurationMs })) });
+function manualHeadingRoute(positions, duration = 600) {
+  const source = { variant: "ninety", initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: positions.map((clockPosition, i) => ({ id: `ninety:authored:route-${i}`, sourceCandidateId: `route-${i}`, sourceCandidateKind: "authored", cueTimeMs: 0, cutTimeMs: 3000 + 4000 * i, authoredBeat: 6 + 8 * i, state: { clockPosition, headingDegrees: (clockPosition % 12) * 30 } })) };
+  return withCueDuration(source, duration);
+}
+const detectedHeading = source => ({ ...source, transitions: source.transitions.map((t, i) => { const kind = i % 2 ? "drop" : "section"; return { ...t, id: `ninety:${kind}:detected-${i}`, sourceCandidateId: `detected-${i}`, sourceCandidateKind: kind }; }) });
+{
+  const timedMixed = withCueDuration(plan, 2400);
+  const game = configured({ plan: timedMixed });
+  const timedHeading = manualHeadingRoute([11, 12]);
+  const source = JSON.stringify({ timedMixed, heading: timedHeading });
+  game.configureAuthoredHeadingPlan(timedHeading);
+  assert.equal(heading(game).nextTransition.cueTimeMs, 2400);
+  game.seekTo(2999); assert.equal(heading(game).currentState.headingDegrees, 0);
+  game.seekTo(3000);
+  assert.equal(game.getSnapshot().authoredModePlan.currentMode, "boxing");
+  assert.deepEqual(heading(game).currentState, { clockPosition: 11, headingDegrees: 330 });
+  game.seekTo(7000);
+  assert.equal(game.getSnapshot().authoredModePlan.currentMode, "flow");
+  assert.deepEqual(heading(game).currentState, { clockPosition: 12, headingDegrees: 0 });
+  assert.deepEqual(rows(game), [], "duration admission and seeks manufacture no judgements");
+  assert.equal(JSON.stringify({ timedMixed, heading: timedHeading }), source);
+  // Omission retains the pre-duration API for both plans.
+  game.configureAuthoredModePlan(configuration());
+  game.configureAuthoredHeadingPlan(ninety());
+  assert.equal(heading(game).cursor, 0);
+  game.destroy();
+}
+// Both closed plan boundaries reject malformed duration data transactionally.
+for (const kind of ["mixed", "heading"]) {
+  const valid = kind === "mixed" ? withCueDuration(plan, 2400) : manualHeadingRoute([11, 12]);
+  const game = configured();
+  const configure = source => kind === "mixed" ? game.configureAuthoredModePlan({ ...configuration(), plan: source }) : game.configureAuthoredHeadingPlan(source);
+  configure(withCueDuration(valid, 0.5)); // finite-positive is not integer-only
+  configure({ ...valid, transitions: valid.transitions.map(t => ({ ...t, cueTimeMs: t.cueTimeMs + 0.0000005 })) }); // sub-microsecond arithmetic drift
+  configure(valid);
+  const before = game.getSnapshot();
+  const malformed = [-1, 0, Infinity, -Infinity, NaN, "600", undefined].map(cueDurationMs => ({ ...valid, cueDurationMs }));
+  malformed.push({ ...valid, transitions: valid.transitions.map((t, i) => i === 0 ? { ...t, cueTimeMs: t.cueTimeMs + 1 } : t) });
+  malformed.push({ ...valid, transitions: valid.transitions.map((t, i) => i === 1 ? { ...t, cueTimeMs: t.cueTimeMs - 1 } : t) });
+  malformed.push({ ...valid, transitions: valid.transitions.map((t, i) => i === 0 ? { ...t, cueTimeMs: t.cueTimeMs + 0.000002 } : t) });
+  malformed.push({ ...valid, unapprovedField: true });
+  malformed.push({ ...valid, [Symbol("unapproved")]: true });
+  let getterCalls = 0;
+  const accessor = { ...valid };
+  Object.defineProperty(accessor, "cueDurationMs", { enumerable: true, get() { getterCalls += 1; return valid.cueDurationMs; } });
+  malformed.push(accessor);
+  for (const bad of malformed) {
+    assert.throws(() => configure(bad), `${kind} malformed duration/closed field must reject`);
+    assert.equal(game.getSnapshot(), before, `${kind} rejection must preserve exact published snapshot`);
+  }
+  assert.equal(getterCalls, 0, "closed plan admission must never execute a duration accessor");
+  // A valid duration must not bypass the existing selected-event safety guard.
+  const unsafe = kind === "mixed" ? withCueDuration({ ...plan, transitions: [{ ...plan.transitions[0], cutTimeMs: 1000 }] }, 600) : { ...manualHeadingRoute([11, 12]), transitions: manualHeadingRoute([11, 12]).transitions.map((t, i) => i === 0 ? { ...t, cutTimeMs: 1000, cueTimeMs: 400 } : t) };
+  assert.throws(() => configure(unsafe), { code: kind === "mixed" ? "authored_mode_cut_unsafe" : "authored_heading_cut_unsafe" });
+  assert.equal(game.getSnapshot(), before);
+  game.destroy();
+}
+{
+  const game = configured();
+  for (const route of [[11, 12], [11, 10, 11, 12], [1, 12], [1, 2, 1, 12], [11, 12, 1, 12]]) {
+    const source = manualHeadingRoute(route);
+    game.configureAuthoredHeadingPlan(source);
+    for (const t of source.transitions) {
+      game.seekTo(t.cutTimeMs);
+      assert.deepEqual(heading(game).currentState, t.state);
+    }
+    assert.equal(heading(game).currentState.clockPosition, 12);
+  }
+  const detected = detectedHeading(ninety());
+  game.configureAuthoredHeadingPlan(detected);
+  const mixedKinds = { ...detected, transitions: detected.transitions.map((t, i) => i === 0 ? { ...t, id: `ninety:authored:${t.sourceCandidateId}`, sourceCandidateKind: "authored" } : t) };
+  game.configureAuthoredHeadingPlan(mixedKinds); // any detected kind keeps legacy canonical rules
+  for (const transition of mixedKinds.transitions) {
+    game.seekTo(transition.cutTimeMs);
+    assert.deepEqual(heading(game).currentState, transition.state, "legacy mixed-kind canonical route remains a valid seek control");
+  }
+  const before = game.getSnapshot();
+  const mixedLeftRoute = detectedHeading(manualHeadingRoute([11, 10, 11, 12]));
+  mixedLeftRoute.transitions[0] = { ...mixedLeftRoute.transitions[0], id: `ninety:authored:${mixedLeftRoute.transitions[0].sourceCandidateId}`, sourceCandidateKind: "authored" };
+  const mixedTwoCut = detectedHeading(manualHeadingRoute([11, 12]));
+  mixedTwoCut.transitions[0] = { ...mixedTwoCut.transitions[0], id: `ninety:authored:${mixedTwoCut.transitions[0].sourceCandidateId}`, sourceCandidateKind: "authored" };
+  const badRoutes = [
+    manualHeadingRoute([10, 12]), // sixty-degree leap from forward
+    manualHeadingRoute([11, 10, 9, 10, 11, 12]), // outside approved sector
+    manualHeadingRoute([1, 2, 3, 2, 1, 12]), // opposite sector overflow
+    manualHeadingRoute([11]), // not returned forward
+    manualHeadingRoute([12]), // no adjacent thirty-degree step
+    detectedHeading(manualHeadingRoute([11, 12])), // detected cannot use a two-cut manual route
+    detectedHeading(manualHeadingRoute([11, 10, 11, 12])), // detected retains canonical right-first route
+    mixedLeftRoute,
+    mixedTwoCut
+  ];
+  for (const bad of badRoutes) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(bad), { code: "authored_heading_plan_invalid" }, `reject route ${JSON.stringify(bad.transitions.map(t => [t.sourceCandidateKind, t.state.clockPosition]))}`);
+    assert.equal(game.getSnapshot(), before, "bad route admission must be transactional");
+  }
+  game.destroy();
+}
+console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, optional cue duration, manual thirty-degree routes and detected-route compatibility.");

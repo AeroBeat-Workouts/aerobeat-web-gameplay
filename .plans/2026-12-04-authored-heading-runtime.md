@@ -1,6 +1,6 @@
 # Optional authored heading runtime
 
-Status: complete SDK source slice; ready for parent integration. No commit/push authorized.
+Status: bounded actual-Start QA fix and native/bridge source checks complete; ready for parent private build rerun. Parent explicitly authorizes the minimal coherent commit/push; actual browser/VR acceptance remains parent-owned.
 Owner: delegated SDK coder under parent-claimed aerobeat-web-assembly-vzbl.10.1.
 Base: clean detached b8c7cc712f869a14003d56923feacbba7e870f8f.
 
@@ -44,3 +44,25 @@ Parent explicitly approved the minimal real-source extension for HAND-AUTHORED s
 Actual schema fields match the public producer without an adapter: plan {variant:'mixed', initialState:{mode:'flow'}, transitions}; each transition {id, sourceCandidateId, sourceCandidateKind:'authored', cueTimeMs, cutTimeMs, authoredBeat, state:{mode}}. Actual bakeAuthoredVariantPlan produced mixed:authored:manual-0/1 with cuts 3000/7000ms; exported SDK selected Boxing/Flow exactly. The ephemeral genuine producer seam also rejected unknown kind without snapshot mutation. Actions/timing and empty charts are synthetic source evidence, not assembled/device acceptance.
 
 Final focused validator, complete npm test (including 55/55 knee/sequence cases) and git diff --check all PASS, exit0; final job bash-127 collected. No browser launch/gate was run. Same four SDK files remain the only outputs, no commits/pushes. No open SDK dependency remains.
+
+## Actual native Start QA feedback — bounded fix
+
+Base SDK8212b748; assembly7670c466. Bead aerobeat-web-assembly-vzbl.10.1 stays open for parent real QA. Parent owns build fingerprint, private bootstrap and source plans. This slice owns only SDK source/regressions/checkpoint and the existing assembly runtime regression.
+
+### Diagnosis (complete before code)
+- Exact observed failure: actual private VR Start records authored_mode_plan_invalid / 'Record contains unknown or symbolic fields', before XR/audio. Genuine full137-event Flow and five-cue import already pass.
+- Expected behavior: approved optional cueDurationMs2400/600 and manual12→11→12 pass the native consumer without changing demand or safety.
+- Execution path: normal library import→existing VR Start→assembly configureAuthoredTransitionGameplay→configureAuthoredModePlan→closed plan whitelist at341. Then configureAuthoredHeadingPlan reaches the legacy four-cut/canonical-right sequence at388–410.
+- Root cause: consumer contract lag. The real sidecar carries cueDurationMs omitted from SDK allowed keys. A second source-proven mismatch rejects the approved authored-only adjacent30-degree route. The parent diagnostic's 'adjacent90' wording is a typo; the explicit approval is30.
+- Alternatives: IWER/audio/import failure is contradicted by normal304ea Start on the same engine and successful real import. Duration-vs-audio length does not explain this structured field rejection.
+- Previous fixes: none for this actual failure. Earlier source cases used old field/route shapes, so they did not exercise the new combination.
+- Unknowns: later actual rendering/scoring/lifecycle/device behavior. Parent reruns the same actual private driver after these pins; source tests cannot settle it.
+- Minimal reproduction: load unchanged genuine15e09Easy full-five package, then existing Play in VR in private7670 build.
+- Verification before fix: malformed optional duration reproduces closed admission; valid2400/600 plus a two-cut manual route reproduces each mismatch independently. Existing omitted-duration/detected paths remain controls.
+- Recommended fix: whitelist only optional cueDurationMs, require positive finite and exact cue-to-cut binding (microsecond numeric tolerance); separate all-authored adjacent30-degree routes within10,11,12,1,2 ending12 from unchanged detected sequence validation. Preserve every selected-event span guard.
+
+Debugging record: Problem=native review Start; symptom=closed field rejection; root=SDK contract lag; evidence=actual parent capture and SDK341/388–410; failed approaches=none; action=minimal admission fix; verification=native/real closed-loader regressions then same parent privateStart; files=session-coordinator.js and existing regressions; uncertainty=actual later product flow.
+
+Native fix COMPLETE: only the two plan whitelists/duration bindings and authored-route branch changed; full selected-event safety is untouched. Full npm test PASS on final native source, including55/55 knee/sequence, all ordinary unit validators, new optional-duration/manual-route negatives and public integration; git diff --check PASS. Initial full run failed one newly written overbroad mixed-kind negative: base8212 already accepted canonical detected/authored mixtures, so the test now preserves that old valid control while mixed-kind noncanonical two-cut routes still reject. No product gate was waived or legacy behavior tightened.
+
+Native worker83b owns the existing validator; bridge worker226 owns only the existing assembly runtime test. Exact source push and parent actual rerun follow these completed native checks; real private rendering/Start is not claimed here. Genuine artifact remains unchanged at authoring .tmp/engine-review-15e09-easy/hand-authored-review.aeropkg, SHA256 ea298468fd5faba22d223eff8144b6dac387e7001a9e409b9b0e6471a6d8ddd3.
