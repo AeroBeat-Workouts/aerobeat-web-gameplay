@@ -68,3 +68,30 @@ A separate joint Mixed case used actual newly converted Flow/VR charts,17 full a
 The runtime source is unchanged after3e249fd. Parent corrected the existing registered legacy fixture to assert approved rejection, keeping its pure settings and genuine body-grid checks. The same unit chain now runs all37 typed-hand/Mixed tests. `npm run check && npm run test:unit && git diff --check` PASSED in full, exit0, at03:15–03:16. No old-leg path was restored or test gate removed.
 
 Audio, analysis, geometry, hand evidence and equipment identities remain explicit synthetic fixtures. No calibration factory, fresh musical inference, physical/device or installed acceptance is claimed. No assembly, renderer, UI, release or current0.1.3 changes. The combined review pin goes to C19 and467 for after0.1.3; generator and assembled acceptance remain separately owned. Child vzbl.1.2 can close on this source boundary, while parent vzbl.1 and original feature remain open. Review/push target: origin review/mixed-knee-coordinator.
+
+## Combined browser runner — Dec4 04:16 ET
+
+- **Exact observed failure:** `npm run test:browser` exits1, `ERR_MODULE_NOT_FOUND: Cannot find package 'playwright'`, at the runner's static import. No browser or product code ran.
+- **Expected behavior:** run the existing Chromium lifecycle/Mixed regression on combined0ee.
+- **Execution path:** npm console scaffold passes → Node loads validate-browser-session.js → static Playwright import fails before HTTP startup.
+- **Most likely root cause:** isolated worktree has only its pinned contracts/hash links, not the browser dev dependency. Its node_modules realpath is private. Existing earlier runner resolves Playwright in canonical gameplay/node_modules.
+- **Alternatives:** a product regression cannot explain failure before browser/module execution; browser-binary absence would fail later at launch, not package resolution.
+- **Previous fixes:** none for this failure; do not reinstall or alter shared links.
+- **Unknown resolved04:18:** the unchanged Chromium runner PASSED, exit0, after the private link. It exercises lifecycle, malformed-content atomicity, profiles and Flow→Boxing→Flow selection with zero console noise. Its existing sibling contracts/hash paths worked unchanged. This is an SDK browser check, not the client's nonempty-knee/calibration/device flow.
+- **Minimal reproduction:** run test:browser in this isolated checkout.
+- **Proposed verification:** link the already installed Playwright only inside this private node_modules, then run the identical existing gate.
+- **Recommended fix:** private local dev-dependency link, no install/runtime/source/shared-tree change. Inspect any subsequent failure separately.
+
+```text
+Problem: combined SDK browser runner cannot start
+Observed symptom: ERR_MODULE_NOT_FOUND playwright
+Root cause: isolated private dev dependency missing
+Evidence: static-import stack; realpath and earlier runner require.resolve
+Failed approaches: none
+Corrective action: reuse existing installed Playwright via owned private link
+Verification test: unchanged npm run test:browser
+Related files/components: scripts/validate-browser-session.js; private node_modules only
+Remaining uncertainty: runner issue RESOLVED; source browser PASS exit0. Actual client knee/calibration/device acceptance remains separate.
+```
+
+At04:21 the remaining existing `npm run test:integration` also PASSED, exit0: sole v6 Flow collider identity and canonical non-note intervals. All normal check/unit/public-integration gates and the existing Chromium gate have now passed on this unchanged combined runtime; already-green checks were not rerun. Only this plan and README changed during the follow-up. The private Playwright link reuses the existing installation, with no shared dependency/runtime/test-runner edits. Stop source verification here; actual client nonempty-knee/calibration/device/generation acceptance remains with the named owners.
