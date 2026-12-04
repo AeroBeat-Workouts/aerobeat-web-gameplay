@@ -1,0 +1,155 @@
+// @ts-check
+// Exercise the actual exported coordinator. Fixture evidence is synthetic and
+// proves this nonvisual runtime boundary only, not an assembled/installed run.
+import assert from "node:assert/strict";
+import { createAeroGameplaySessionCoordinator } from "../src/index.js";
+
+const hash = (c) => ({ schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: c.repeat(64) });
+const equipmentIdentity = (c) => ({ schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: c.repeat(64) });
+const identities = { flow: equipmentIdentity("b"), boxing: equipmentIdentity("c") };
+const variant = (mode) => ({ variantId: `${mode}-variant`, chartId: `${mode}-chart`, mode, rulesetId: mode === "flow" ? "flow_colliders_v1" : "boxing_collider_v1", recipeId: null, modifierIds: [], ranked: false, localOnly: true, mapHash: hash(mode === "flow" ? "d" : "e"), scoreIdentityHash: hash(mode === "flow" ? "d" : "e"), provenance: { kind: "authored" } });
+const flow = variant("flow"), boxing = variant("boxing");
+const event = (owner, id, time) => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId: id, variantId: owner.variantId, chartId: owner.chartId, centerTimestampMs: time, sourceEventIds: [`source-${id}`], ...(owner.mode === "flow" ? { type: "note", hand: "left", placement: 5 } : { type: "straight_left", spatialTarget: { targetCell: 5, acceptedSubcells: [], sourceCell: -1 } }) });
+const profile = { schema: "aerobeat/prototype_tuning_identity", version: 1, profileId: "mixed-profile", profileVersion: "1", contentHash: "a".repeat(64), class: "between_run_ruleset", regenerationRequired: false };
+const flowConfiguration = { packageId: "mixed-package", selectedVariant: flow, resolvedEvents: [event(flow, "flow-first", 1000), event(flow, "flow-inactive", 5000), event(flow, "flow-last", 9000)], profileIdentity: profile };
+const boxingConfiguration = { packageId: "mixed-package", selectedVariant: boxing, resolvedEvents: [event(boxing, "boxing-inactive-first", 1000), event(boxing, "boxing-middle", 5000), event(boxing, "boxing-inactive-last", 9000)], profileIdentity: profile };
+const plan = { variant: "mixed", initialState: { mode: "flow" }, transitions: [
+  { id: "mixed:section:one", sourceCandidateId: "one", sourceCandidateKind: "section", cueTimeMs: 2500, cutTimeMs: 3000, authoredBeat: 6, state: { mode: "boxing" } },
+  { id: "mixed:drop:two", sourceCandidateId: "two", sourceCandidateKind: "drop", cueTimeMs: 6500, cutTimeMs: 7000, authoredBeat: 14, state: { mode: "flow" } }
+] };
+const configuration = () => ({ plan, flowConfiguration, boxingConfiguration, equipmentConfigIdentities: identities });
+const anchor = (name, measured, sx, sy) => ({ schema: "aerobeat/body_grid_anchor_snapshot", version: 1, anchor: name, calibrationId: "cal-1", measurementTimestampMs: measured, valid: true, confidence: 1, rawX: .5, rawY: .5, x: (sx + .5) / 4, y: (2.5 - sy) / 3, cell: 5, subcell: 20 });
+const evidence = (id, t, left) => ({ schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId: "cal-1", measuredSourceFrameId: id, measurementTimestampMs: t, provenance: "measured", activeBoxingActions: [], anchors: [anchor("nose", t, 3, 2), anchor("left_shoulder", t, 0, 0), anchor("right_shoulder", t, 3, 0), anchor("left_elbow", t, 0, 0), anchor("right_elbow", t, 3, 0), anchor("left_wrist", t, ...left), anchor("right_wrist", t, 3, 1)], entries: [] });
+const input = (latest) => ({ sourceIdentity: "camera-a", calibration: { calibrationId: "cal-1", readiness: "countdown" }, tracking: { gameplayPaused: false, freshCalibrationRequired: false }, countdownFrozen: false, latestEvidence: latest, straightQualifications: [] });
+const clock = (ms, playing) => ({ contextTimeSeconds: ms / 1000, positionSeconds: ms / 1000, playing });
+function poses(sample, mode, identity = identities[mode]) {
+  return ["left_wrist", "right_wrist"].map(role => {
+    const wrist = sample.anchors.find(a => a.anchor === role);
+    return { role, mode, anchor: { x: wrist.x * 4 - .5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: mode === "flow" ? "aerobeat/saber_capsule_v1" : "aerobeat/glove_obb_v1", configIdentity: identity };
+  });
+}
+let sequence = 0;
+function configured(overrides = {}) {
+  const game = createAeroGameplaySessionCoordinator({ sessionId: `authored-${++sequence}`, countdownStepMs: 1 });
+  game.configureAuthoredModePlan({ ...configuration(), ...overrides });
+  return game;
+}
+function ready() {
+  const game = configured();
+  game.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  assert.equal(game.requestStart(0).accepted, true);
+  for (const t of [1, 2, 3]) game.advance({ timestampMs: t, clock: clock(0, false) });
+  assert.equal(game.getSnapshot().session.state, "playing");
+  return game;
+}
+const modeAt = (t) => t < 3000 || t >= 7000 ? "flow" : "boxing";
+function wristAt(t) {
+  for (const center of [1000, 5000, 9000]) if (Math.abs(t - center) <= 120) return [3 - 2 * Math.min(1, (t - center + 120) / 120), 1];
+  return [3, 1];
+}
+function send(game, songMs, mode = modeAt(songMs), identity = identities[mode], wallMs = songMs) {
+  const sample = evidence(`frame-${wallMs}-${songMs}`, wallMs, wristAt(songMs));
+  return game.advance({ timestampMs: wallMs, clock: clock(songMs, true), input: input(sample), equipmentPoses: poses(sample, mode, identity) });
+}
+function play(game, from, to) { for (let t = from; t <= to; t += 16) send(game, t); }
+const rows = (game) => game.getJudgements().map(j => [j.eventId, j.result]);
+const initialSource = JSON.stringify(configuration());
+
+// Actual hits survive both cuts and return to the original mode's partition.
+{
+  const game = ready();
+  play(game, 4, 2996);
+  const earned = JSON.stringify(game.getJudgements());
+  assert.deepEqual(rows(game), [["flow-first", "hit"]]);
+  send(game, 2999);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  send(game, 3000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "boxing");
+  assert.equal(JSON.stringify(game.getJudgements()), earned);
+  assert.equal(game.getSnapshot().session.calibrationId, "cal-1");
+  play(game, 3016, 6992);
+  send(game, 7000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  play(game, 7016, 10100);
+  assert.deepEqual(rows(game), [["flow-first", "hit"], ["boxing-middle", "hit"], ["flow-last", "hit"]]);
+  const partitions = game.getScorePartitions();
+  assert.equal(partitions.length, 2);
+  assert.equal(partitions.find(p => p.variantId === flow.variantId).hits, 2);
+  assert.equal(partitions.find(p => p.variantId === boxing.variantId).hits, 1);
+  assert.equal(partitions.find(p => p.variantId === flow.variantId).equipmentConfigIdentity.value, identities.flow.value);
+  assert.equal(partitions.find(p => p.variantId === boxing.variantId).equipmentConfigIdentity.value, identities.boxing.value);
+  assert.equal(JSON.stringify(configuration()), initialSource, "authored source charts and plan stay unchanged");
+  game.destroy();
+}
+
+// An invalid incoming frame must not consume the cut or any old truth.
+{
+  const game = ready();
+  play(game, 4, 2996);
+  const before = JSON.stringify(game.getSnapshot());
+  assert.throws(() => send(game, 3000, "flow"), { code: "equipment_poses_invalid" });
+  assert.equal(JSON.stringify(game.getSnapshot()), before);
+  assert.throws(() => send(game, 3000, "boxing", equipmentIdentity("f")), { code: "equipment_config_identity_locked" });
+  assert.equal(JSON.stringify(game.getSnapshot()), before);
+  send(game, 3000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "boxing");
+  play(game, 3016, 6992);
+  const returning = JSON.stringify(game.getSnapshot());
+  assert.throws(() => send(game, 7000, "flow", equipmentIdentity("f")), { code: "equipment_config_identity_locked" });
+  assert.equal(JSON.stringify(game.getSnapshot()), returning);
+  send(game, 7000);
+  game.destroy();
+}
+
+// Skipping an entire mode segment still records real misses with its prebound
+// identity. No contact is synthesized from the endpoint measurement.
+{
+  const game = ready();
+  send(game, 8000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  assert.deepEqual(rows(game), [["flow-first", "miss"], ["boxing-middle", "miss"]]);
+  const boxPartition = game.getScorePartitions().find(p => p.variantId === boxing.variantId);
+  assert.equal(boxPartition.equipmentConfigIdentity.value, identities.boxing.value);
+  play(game, 8016, 10100);
+  assert.deepEqual(rows(game).at(-1), ["flow-last", "hit"]);
+  game.destroy();
+}
+
+// Pause is not a hidden timeline seek. Explicit seeks use existing clean-scrub
+// semantics and reconstruct the same mode in either direction; reset restarts.
+{
+  const game = ready();
+  play(game, 4, 2996);
+  game.pause(3000);
+  game.advance({ timestampMs: 3500, clock: clock(4000, false) });
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  game.seekTo(4000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "boxing");
+  assert.equal(game.getJudgements().length, 0);
+  game.seekTo(8000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  game.seekTo(0);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  game.reset(4000);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  assert.equal(game.getJudgements().length, 0);
+  game.destroy();
+}
+
+// Configuration failures are transactional; ordinary configureContent exits the
+// authored mode feature without changing the established same-mode swap API.
+{
+  const game = configured();
+  const before = JSON.stringify(game.getSnapshot());
+  assert.throws(() => game.configureAuthoredModePlan({ ...configuration(), boxingConfiguration: { ...boxingConfiguration, packageId: "different" } }));
+  assert.equal(JSON.stringify(game.getSnapshot()), before);
+  assert.throws(() => game.configureAuthoredModePlan({ ...configuration(), equipmentConfigIdentities: { flow: identities.flow } }));
+  assert.equal(JSON.stringify(game.getSnapshot()), before);
+  const unsafe = { ...plan, transitions: [{ ...plan.transitions[0], cueTimeMs: 900, cutTimeMs: 1000 }] };
+  assert.throws(() => game.configureAuthoredModePlan({ ...configuration(), plan: unsafe }), "cut through an actual note window is unsafe");
+  assert.equal(JSON.stringify(game.getSnapshot()), before);
+  game.configureContent(flowConfiguration);
+  assert.equal(game.getSnapshot().selectedVariant.mode, "flow");
+  game.destroy();
+}
+console.log("Authored Mixed coordinator checks passed: actual hits, partitions, cuts, invalid-frame atomicity, skipped-segment misses, seek/reset and legacy exit.");

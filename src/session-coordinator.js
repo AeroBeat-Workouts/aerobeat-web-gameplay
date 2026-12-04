@@ -5,6 +5,7 @@ import {
   conversionRecipeIds,
   isContentHash,
   isGameplayEvidenceSnapshot,
+  isEquipmentConfigIdentity,
   isResolvedEquipmentPose,
   isGameplaySessionStartRequest,
   isMediaLeaseSnapshot,
@@ -122,6 +123,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number}> | null} */ (null);
   let lastKneeFrame = /** @type {Readonly<{sourceFrameId:string,measurementTimestampMs:number,calibrationId:string,sourceIdentity:string}> | null} */ (null);
   let events = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
+  /** @type {{plan:DataRecord, equipmentConfigIdentities:DataRecord, segments:readonly {startMs:number,endMs:number,configuration:ReturnType<typeof normalizeContentConfiguration>,events:readonly DataRecord[]}[]} | null} */
+  let authoredModePlan = null;
+  let authoredModeCursor = 0;
+  const authoredEquipmentIdentities = /** @type {Map<string,string>} */ (new Map());
   let contentGeneration = 0;
   let eventTruth = new WeakMap();
   /** Live chart swaps score into the song's starting chart partition so score and combo carry over. */
@@ -227,6 +232,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   const service = Object.freeze({
     configureContent,
+    configureAuthoredModePlan,
     configureKneeColliderSettings,
     setBoxingHeightTuning,
     requestStart,
@@ -261,26 +267,27 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function configureContent(configuration, options) {
     assertOpen();
-    const nextOptions = normalizeContentConfigurationOptions(options);
+    return configureNormalizedContent(normalizeContentConfiguration(configuration), normalizeContentConfigurationOptions(options));
+  }
+
+  /** @param {ReturnType<typeof normalizeContentConfiguration>} configuration @param {ReturnType<typeof normalizeContentConfigurationOptions>} nextOptions @param {typeof authoredModePlan} [nextAuthoredPlan] */
+  function configureNormalizedContent(configuration, nextOptions, nextAuthoredPlan = null) {
     const nextPurpose = nextOptions.purpose;
     const preserveVisualTest = nextPurpose === "visual_test" && sessionPurpose === "visual_test" && (state === "playing" || state === "paused_manual");
     const preservedVisualTestState = state;
     const preservedVisualTestPauseReason = pauseReason;
     const preservedVisualTestTimelinePositionMs = timelinePositionMs;
-    const source = requireRecord(configuration, "content_configuration_invalid", 1500000);
-    const nextPackageId = requireString(source.packageId, "content_package_invalid");
-    const nextVariant = normalizeVariant(source.selectedVariant);
-    const nextEvents = normalizeEvents(source.resolvedEvents, nextVariant);
-    const nextProfileIdentity = source.profileIdentity === undefined ? defaultProfileIdentity() : normalizeProfile(source.profileIdentity);
-    const nextScoringSettings = source.scoringSettings === undefined ? defaultScoringSettings() : normalizeScoringSettings(source.scoringSettings);
-    const nextFlowColliderSettings = normalizeFlowColliderSettings(source.flowColliderSettings, nextVariant);
-    const nextBoxingColliderSettings = normalizeBoxingColliderSettings(source.boxingColliderSettings, nextVariant);
-    const nextKneeColliderSettings = normalizeKneeColliderSettings(source.kneeColliderSettings, nextVariant);
-    if (source.obstaclesEnabled !== undefined && typeof source.obstaclesEnabled !== "boolean") throw gameplayError("content_configuration_invalid", "Obstacles enabled must be boolean");
-    const nextObstaclesEnabled = source.obstaclesEnabled !== false;
-    const nextShadowVariants = source.shadowVariants === undefined ? Object.freeze([]) : normalizeShadowVariants(source.shadowVariants);
+    const { nextPackageId, nextVariant, nextEvents, nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings, nextObstaclesEnabled, nextShadowVariants } = configuration;
     const nextContentGeneration = contentGeneration + 1;
     const nextEventTruth = bindEventTruth(nextEvents, nextPackageId, nextContentGeneration, nextVariant, nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings);
+    if (nextAuthoredPlan) for (const segment of nextAuthoredPlan.segments) {
+      const c = segment.configuration;
+      const truth = makeEventTruth(c.nextPackageId, nextContentGeneration, c.nextVariant, c.nextProfileIdentity, c.nextScoringSettings, c.nextFlowColliderSettings, c.nextBoxingColliderSettings, c.nextKneeColliderSettings);
+      for (const event of segment.events) nextEventTruth.set(event, truth);
+    }
+    authoredModePlan = nextAuthoredPlan;
+    authoredModeCursor = 0;
+    authoredEquipmentIdentities.clear();
     packageId = nextPackageId;
     variant = nextVariant;
     contentGeneration = nextContentGeneration;
@@ -311,6 +318,107 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     generation += 1;
     publish(null);
     return snapshot;
+  }
+
+  /** Configure the existing pure planner's baked Mixed plan before a run. @param {unknown} value @param {unknown} [options] */
+  function configureAuthoredModePlan(value, options) {
+    assertOpen();
+    if (state !== "idle" && state !== "calibrating" && state !== "completed") throw gameplayError("authored_mode_plan_locked", "Authored plans are configured between runs");
+    const source = requireDataRecordFields(value, "authored_mode_plan_invalid", ["plan", "flowConfiguration", "boxingConfiguration", "equipmentConfigIdentities"]);
+    const equipmentConfigIdentities = requireRecord(source.equipmentConfigIdentities, "authored_mode_plan_invalid");
+    requireDataRecordFields(equipmentConfigIdentities, "authored_mode_plan_invalid", ["flow", "boxing"]);
+    if (!isEquipmentConfigIdentity(equipmentConfigIdentities.flow) || !isEquipmentConfigIdentity(equipmentConfigIdentities.boxing)) throw gameplayError("authored_mode_plan_invalid", "Authored collider charts require both run-locked equipment identities");
+    const nextOptions = normalizeContentConfigurationOptions(options);
+    const plan = requireRecord(source.plan, "authored_mode_plan_invalid", 1500000);
+    requireDataRecordFields(plan, "authored_mode_plan_invalid", ["variant", "initialState", "transitions"]);
+    const initial = requireDataRecordFields(plan.initialState, "authored_mode_plan_invalid", ["mode"]);
+    if (plan.variant !== "mixed" || initial.mode !== "flow" || !Array.isArray(plan.transitions)) throw gameplayError("authored_mode_plan_invalid", "Expected a Mixed plan starting in Flow");
+    const flow = normalizeContentConfiguration(source.flowConfiguration);
+    const boxing = normalizeContentConfiguration(source.boxingConfiguration);
+    if (flow.nextVariant.mode !== "flow" || boxing.nextVariant.mode !== "boxing" || flow.nextPackageId !== boxing.nextPackageId) throw gameplayError("authored_mode_plan_invalid", "Authored charts must share a package and have the correct modes");
+    const cuts = [];
+    const ids = new Set();
+    let previousCut = -1;
+    let mode = "flow";
+    for (const entry of plan.transitions) {
+      const transition = requireDataRecordFields(entry, "authored_mode_plan_invalid", ["id", "sourceCandidateId", "sourceCandidateKind", "cueTimeMs", "cutTimeMs", "authoredBeat", "state"]);
+      const id = requireString(transition.id, "authored_mode_plan_invalid");
+      requireString(transition.sourceCandidateId, "authored_mode_plan_invalid");
+      const cue = requireNonNegativeNumber(transition.cueTimeMs, "authored_mode_plan_invalid");
+      const cut = requireNonNegativeNumber(transition.cutTimeMs, "authored_mode_plan_invalid");
+      requireNonNegativeNumber(transition.authoredBeat, "authored_mode_plan_invalid");
+      const nextState = requireDataRecordFields(transition.state, "authored_mode_plan_invalid", ["mode"]);
+      const nextMode = mode === "flow" ? "boxing" : "flow";
+      if (ids.has(id) || cut <= previousCut || cue > cut || (transition.sourceCandidateKind !== "section" && transition.sourceCandidateKind !== "drop") || nextState.mode !== nextMode) throw gameplayError("authored_mode_plan_invalid", "Expected unique chronological alternating mode cuts");
+      ids.add(id); cuts.push(cut); previousCut = cut; mode = nextMode;
+    }
+    const selectedIds = new Set();
+    const segments = [];
+    for (let index = 0; index <= cuts.length; index += 1) {
+      const configuration = index % 2 === 0 ? flow : boxing;
+      const startMs = index === 0 ? 0 : cuts[index - 1];
+      const endMs = cuts[index] ?? Infinity;
+      const selected = configuration.nextEvents.filter((event) => Number(event.centerTimestampMs) >= startMs && Number(event.centerTimestampMs) < endMs);
+      for (const event of selected) {
+        const span = authoredEventSpan(event, configuration);
+        if ((index > 0 && span.startMs <= startMs) || span.endMs >= endMs) throw gameplayError("authored_mode_cut_unsafe", "An authored cut intersects a selected event's active or late-judgement span");
+        if (selectedIds.has(String(event.eventId))) throw gameplayError("event_id_duplicate", "Selected authored event IDs must be unique");
+        selectedIds.add(String(event.eventId));
+      }
+      segments.push(Object.freeze({ startMs, endMs, configuration, events: Object.freeze(selected) }));
+    }
+    if (selectedIds.size > 100000) throw gameplayError("content_events_invalid", "Authored content exceeds the event limit");
+    return configureNormalizedContent(flow, nextOptions, { plan, equipmentConfigIdentities, segments: Object.freeze(segments) });
+  }
+
+  /** @param {number} positionMs */
+  function authoredCursorAt(positionMs) {
+    let cursor = 0;
+    if (authoredModePlan) while (cursor + 1 < authoredModePlan.segments.length && positionMs >= authoredModePlan.segments[cursor + 1].startMs) cursor += 1;
+    return cursor;
+  }
+
+  /** Restore immutable mode-local configuration; never recalibrate or clear earned truth. @param {number} cursor */
+  function selectAuthoredSegment(cursor) {
+    if (!authoredModePlan) return;
+    const segment = authoredModePlan.segments[cursor];
+    const configuration = segment.configuration;
+    authoredModeCursor = cursor;
+    variant = configuration.nextVariant;
+    profileIdentity = configuration.nextProfileIdentity;
+    scoringSettings = configuration.nextScoringSettings;
+    flowColliderSettings = configuration.nextFlowColliderSettings;
+    boxingColliderSettings = configuration.nextBoxingColliderSettings;
+    kneeColliderSettings = configuration.nextKneeColliderSettings;
+    obstaclesEnabled = configuration.nextObstaclesEnabled;
+    shadowVariants = configuration.nextShadowVariants;
+    events = segment.events;
+    equipmentConfigIdentityValue = authoredEquipmentIdentities.get(String(variant.mode)) ?? null;
+  }
+
+  /** Finalize deadlines only: an audio jump never supplies invented collision evidence. @param {number} positionMs */
+  function advanceAuthoredCuts(positionMs) {
+    if (!authoredModePlan) return;
+    const destination = authoredCursorAt(positionMs);
+    while (authoredModeCursor < destination) {
+      timelinePositionMs = positionMs;
+      if (productionJudgementEnabled()) {
+        if (variant?.rulesetId === FLOW_COLLIDER_RULESET) finalizeColliderEvents();
+        else if (isBoxingColliderRuleset(variant?.rulesetId)) finalizeBoxingColliderEvents();
+        else { const held = latestEvidence; latestEvidence = null; judgeLiveEvents(); latestEvidence = held; }
+        const held = latestEvidence;
+        latestEvidence = null;
+        if (isBoxingColliderRuleset(variant?.rulesetId)) evaluateBoxingObstacles();
+        else evaluateFlowObstacles();
+        latestEvidence = held;
+      }
+      if (equipmentConfigIdentityValue !== null) authoredEquipmentIdentities.set(String(variant?.mode), equipmentConfigIdentityValue);
+      clearContinuousCollisionHistory();
+      latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null;
+      consumedActions.clear(); consumedGuardPunchWindows.clear(); shadowConsumed.clear(); activeIds.clear();
+      frameEquipmentPoses = new Map();
+      selectAuthoredSegment(authoredModeCursor + 1);
+    }
   }
 
   /** Between-run presentation/tuning seam. Score-affecting changes are forbidden during a run. @param {unknown} value */
@@ -469,8 +577,12 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const enteredAsCountdown = enteredState === "countdown";
     const previousTimelinePositionMs = timelinePositionMs;
     const interactionTransition = validateVisualTestInteractionFrame(nextInteraction, nextInput, clock, enteredState);
-    const nextEquipmentPoses = validateEquipmentPoseFrame(safeFrame.equipmentPoses, nextInput, clock, nextTimestampMs, enteredState, nextInteraction, nextLease);
-    const nextColliderIdleFrame = isIdleColliderPublication(nextInput, nextEquipmentPoses);
+    const prospectiveCursor = enteredState === "playing" && clock.playing && clock.positionMs >= timelinePositionMs ? authoredCursorAt(clock.positionMs) : authoredModeCursor;
+    const prospectiveVariant = authoredModePlan?.segments[prospectiveCursor].configuration.nextVariant ?? variant;
+    const crossingAuthoredCut = authoredModePlan !== null && prospectiveCursor !== authoredModeCursor;
+    const prospectiveIdentity = crossingAuthoredCut ? authoredEquipmentIdentities.get(String(prospectiveVariant?.mode)) ?? null : equipmentConfigIdentityValue;
+    const nextEquipmentPoses = validateEquipmentPoseFrame(safeFrame.equipmentPoses, nextInput, clock, nextTimestampMs, enteredState, nextInteraction, nextLease, prospectiveVariant, prospectiveIdentity, !crossingAuthoredCut);
+    const nextColliderIdleFrame = !crossingAuthoredCut && isIdleColliderPublication(nextInput, nextEquipmentPoses);
     timestampMs = nextTimestampMs;
     colliderIdleFrame = nextColliderIdleFrame;
     frameEquipmentPoses = new Map();
@@ -486,6 +598,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         // not only visual_test. A `play` session previously fell to
         // paused_manual at track end; the song should finish at its true end.
         if (clock.ended) {
+          advanceAuthoredCuts(clock.positionMs);
           timelinePositionMs = clock.positionMs;
           state = "completed";
           pauseReason = null;
@@ -502,7 +615,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         clearContinuousCollisionHistory();
         deactivateVisualTestInteraction();
       } else {
+        advanceAuthoredCuts(clock.positionMs);
         timelinePositionMs = clock.positionMs;
+        if (crossingAuthoredCut && nextInput !== null) latestEvidence = /** @type {AeroGameplayEvidenceSnapshot | null} */ (nextInput.candidate);
+        if (authoredModePlan && latestEvidence && latestEvidence.provenance !== "frozen" && clock.positionMs - (nextTimestampMs - latestEvidence.measurementTimestampMs) < authoredModePlan.segments[authoredModeCursor].startMs) latestEvidence = null;
         if (nextInteraction !== null && state === "playing") activateVisualTestInteraction(nextInteraction, interactionTransition);
         if (productionJudgementEnabled()) {
           activateEquipmentPoses(nextEquipmentPoses);
@@ -585,6 +701,13 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     timelinePositionMs = positionMs;
     countdownTimelinePositionMs = positionMs;
     seekExcludedThroughMs = Math.max(seekExcludedThroughMs, positionMs);
+    if (authoredModePlan) {
+      if (equipmentConfigIdentityValue !== null) authoredEquipmentIdentities.set(String(variant?.mode), equipmentConfigIdentityValue);
+      selectAuthoredSegment(authoredCursorAt(positionMs));
+      clearContinuousCollisionHistory();
+      latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null;
+      frameEquipmentPoses = new Map();
+    }
     // A completed run becomes a manually paused seek (the transport can rewind
     // and restart). An already-paused run stays paused.
     if (wasCompleted) { state = "paused_manual"; pauseReason = "explicit_seek"; }
@@ -611,6 +734,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const previousFreshCalibrationRequired = freshCalibrationRequired;
     const previousVisualTestEpoch = lastVisualTestInteractionEpoch;
     const previousEquipmentConfigIdentity = equipmentConfigIdentityValue;
+    const previousAuthoredIdentities = new Map(authoredEquipmentIdentities);
     generation += 1;
     clearRunTruth();
     timelinePositionMs = positionMs;
@@ -618,6 +742,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     seekExcludedThroughMs = positionMs;
     lastVisualTestInteractionEpoch = previousVisualTestEpoch;
     equipmentConfigIdentityValue = previousEquipmentConfigIdentity;
+    if (authoredModePlan) {
+      for (const [mode, identity] of previousAuthoredIdentities) authoredEquipmentIdentities.set(mode, identity);
+      selectAuthoredSegment(authoredCursorAt(positionMs));
+    }
     calibrationId = previousCalibrationId;
     invalidatedCalibrationId = previousInvalidatedCalibrationId;
     safetyReady = previousSafetyReady;
@@ -631,7 +759,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     clearContinuousCollisionHistory();
     // A frame at/after the destination must not synthesize misses for skipped
     // events. Backward seeks rebuild this boundary from the new position.
-    for (const event of events) if (Number(event.centerTimestampMs) <= positionMs) visualTestExcludedEventIds.add(String(event.eventId));
+    const seekEvents = authoredModePlan ? authoredModePlan.segments.flatMap((segment) => segment.events) : events;
+    for (const event of seekEvents) if (Number(event.centerTimestampMs) <= positionMs) visualTestExcludedEventIds.add(String(event.eventId));
     publish(null);
     return snapshot;
   }
@@ -950,10 +1079,13 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    * @param {AeroGameplaySessionState} enteredState
    * @param {VisualTestInteraction | null} interaction
    * @param {DataRecord | null} nextLease
+   * @param {DataRecord | null} [prospectiveVariant]
+   * @param {string | null} [prospectiveIdentity]
+   * @param {boolean} [allowIdlePublication]
    * @returns {ReadonlyMap<string, AeroResolvedEquipmentPose>}
    */
-  function validateEquipmentPoseFrame(value, normalizedInput, clock, nextTimestampMs, enteredState, interaction, nextLease) {
-    const colliderRuleset = variant?.rulesetId === FLOW_COLLIDER_RULESET || isBoxingColliderRuleset(variant?.rulesetId);
+  function validateEquipmentPoseFrame(value, normalizedInput, clock, nextTimestampMs, enteredState, interaction, nextLease, prospectiveVariant = variant, prospectiveIdentity = equipmentConfigIdentityValue, allowIdlePublication = true) {
+    const colliderRuleset = prospectiveVariant?.rulesetId === FLOW_COLLIDER_RULESET || isBoxingColliderRuleset(prospectiveVariant?.rulesetId);
     if (!colliderRuleset) {
       if (value !== undefined) throw gameplayError("equipment_poses_invalid", "Equipment poses are accepted only by collider rulesets");
       return new Map();
@@ -961,7 +1093,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const playSafetyPauseFrame = sessionPurpose === "play" && normalizedInput !== null && (normalizedInput.trackingPaused === true || normalizedInput.upstreamFreshRequired === true || normalizedInput.nextCalibrationId === null || (normalizedInput.readiness !== "ready" && normalizedInput.readiness !== "countdown"));
     const activelyEvaluating = enteredState === "playing" && clock.playing && clock.positionMs >= timelinePositionMs && (sessionPurpose === "play" || interaction !== null) && !playSafetyPauseFrame && hasRequiredLeaseSnapshot(nextLease ?? leaseSnapshot);
     if (value === undefined) {
-      if (isIdleColliderPublication(normalizedInput, new Map())) return new Map();
+      if (allowIdlePublication && isIdleColliderPublication(normalizedInput, new Map())) return new Map();
       if (activelyEvaluating) throw gameplayError("equipment_poses_invalid", "Active collider evaluation requires exact equipment poses");
       return new Map();
     }
@@ -975,9 +1107,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       poses.set(pose.role, pose);
     }
     if (!poses.has("left_wrist") || !poses.has("right_wrist")) throw gameplayError("equipment_poses_invalid", "Equipment poses require both wrist roles");
-    if (!activelyEvaluating || isIdleColliderPublication(normalizedInput, poses)) return poses;
+    if (!activelyEvaluating || (allowIdlePublication && isIdleColliderPublication(normalizedInput, poses))) return poses;
     if (normalizedInput === null || normalizedInput.candidate === null) throw gameplayError("equipment_poses_invalid", "Active collider equipment poses require current measured evidence");
-    const expectedMode = variant?.mode;
+    const expectedMode = prospectiveVariant?.mode;
     const inputRecord = /** @type {DataRecord} */ (normalizedInput.input);
     const evidenceRecord = /** @type {DataRecord} */ (normalizedInput.candidate);
     const identities = new Set();
@@ -994,7 +1126,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     }
     if (identities.size !== 1) throw gameplayError("equipment_poses_invalid", "Equipment pose roles must share one config identity");
     const identity = [...identities][0];
-    if (equipmentConfigIdentityValue !== null && identity !== equipmentConfigIdentityValue) throw gameplayError("equipment_config_identity_locked", "Equipment config identity is locked for the complete run");
+    if (prospectiveIdentity !== null && identity !== prospectiveIdentity) throw gameplayError("equipment_config_identity_locked", "Equipment config identity is locked for the complete run");
     return poses;
   }
 
@@ -1035,6 +1167,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (poses.size !== 2) throw gameplayError("equipment_poses_invalid", "Collider evaluation requires exact equipment poses");
     frameEquipmentPoses = poses;
     if (equipmentConfigIdentityValue === null) equipmentConfigIdentityValue = /** @type {AeroResolvedEquipmentPose} */ (poses.get("left_wrist")).configIdentity.value;
+    if (authoredModePlan) authoredEquipmentIdentities.set(String(variant?.mode), equipmentConfigIdentityValue);
   }
 
   /** @param {"left_wrist" | "right_wrist"} role */
@@ -2224,6 +2357,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       session: Object.freeze({ schema: "aerobeat/gameplay_session_snapshot", version: 2, sessionId, state, purpose: sessionPurpose, timestampMs, timelinePositionMs, packageId, chartId: variant?.chartId ?? null, calibrationId: sessionPurpose === "visual_test" ? null : calibrationId, rulesetId: variant?.rulesetId ?? null, recipeId: variant?.recipeId ?? null, ranked: sessionPurpose === "play" && variant?.ranked === true, pauseReason }),
       countdown, safety: Object.freeze({ ready: safetyReady, freshCalibrationRequired }), lease: leaseSnapshot,
       selectedVariant: variant ? publicVariant(variant) : null, profileIdentity, scoringSettings,
+      authoredModePlan: authoredModePlan === null ? null : Object.freeze({ variant: "mixed", currentMode: variant?.mode ?? "flow", cursor: authoredModeCursor, segmentStartMs: authoredModePlan.segments[authoredModeCursor].startMs, nextTransition: /** @type {readonly DataRecord[]} */ (authoredModePlan.plan.transitions)[authoredModeCursor] ?? null }),
       activeEventIds: Object.freeze([...activeIds].sort(compareCodePoints)), judgedEventIds: Object.freeze([...judgedIds].sort(compareCodePoints)),
       judgements: Object.freeze([...judgements]), shadowJudgements: Object.freeze([...shadowJudgements]), obstacleOutcomes: Object.freeze([...obstacleOutcomes]), hazardOutcomes: Object.freeze([...hazardOutcomes]),
       hazardContact: Object.freeze({ active: occupiedObstacleIds.size > 0, sinceMs: hazardContactSinceMs, releasedAtMs: hazardContactReleasedAtMs }),
@@ -2236,7 +2370,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function clearRunTruth() {
     liveSwapScoreVariant = null; chartSwaps.length = 0;
+    authoredEquipmentIdentities.clear();
+    if (authoredModePlan) for (const mode of ["flow", "boxing"]) authoredEquipmentIdentities.set(mode, String(/** @type {DataRecord} */ (authoredModePlan.equipmentConfigIdentities[mode]).value));
     judgedIds.clear(); pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); judgements.length = 0; shadowJudgements.length = 0; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); obstacleStates.clear(); obstacleOutcomes.length = 0; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; clearColliderSamples(); lastKneeFrame = null; leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs);
+    selectAuthoredSegment(authoredCursorAt(0));
   }
 
   /** @param {DataRecord} event */
@@ -2277,6 +2414,39 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function assertConfigured() { assertOpen(); if (!variant || packageId === null) throw gameplayError("content_not_configured", "Gameplay content is not configured"); }
   /** @param {number} value */
   function advanceTimestamp(value) { const next = requireNonNegativeNumber(value, "timestamp_invalid"); if (next < timestampMs) throw gameplayError("timestamp_rollback", "Gameplay timestamps must not roll back"); timestampMs = next; }
+}
+
+/** Normalize both ordinary and authored content through the identical existing boundary. @param {unknown} configuration */
+function normalizeContentConfiguration(configuration) {
+  const source = requireRecord(configuration, "content_configuration_invalid", 1500000);
+  const nextPackageId = requireString(source.packageId, "content_package_invalid");
+  const nextVariant = normalizeVariant(source.selectedVariant);
+  const nextEvents = normalizeEvents(source.resolvedEvents, nextVariant);
+  const nextProfileIdentity = source.profileIdentity === undefined ? defaultProfileIdentity() : normalizeProfile(source.profileIdentity);
+  const nextScoringSettings = source.scoringSettings === undefined ? defaultScoringSettings() : normalizeScoringSettings(source.scoringSettings);
+  const nextFlowColliderSettings = normalizeFlowColliderSettings(source.flowColliderSettings, nextVariant);
+  const nextBoxingColliderSettings = normalizeBoxingColliderSettings(source.boxingColliderSettings, nextVariant);
+  const nextKneeColliderSettings = normalizeKneeColliderSettings(source.kneeColliderSettings, nextVariant);
+  if (source.obstaclesEnabled !== undefined && typeof source.obstaclesEnabled !== "boolean") throw gameplayError("content_configuration_invalid", "Obstacles enabled must be boolean");
+  const nextObstaclesEnabled = source.obstaclesEnabled !== false;
+  const nextShadowVariants = source.shadowVariants === undefined ? Object.freeze([]) : normalizeShadowVariants(source.shadowVariants);
+  return Object.freeze({ nextPackageId, nextVariant, nextEvents, nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings, nextObstaclesEnabled, nextShadowVariants });
+}
+
+/** Existing inclusive event windows, including Play's offscreen-safe deadline. @param {DataRecord} event @param {ReturnType<typeof normalizeContentConfiguration>} configuration */
+function authoredEventSpan(event, configuration) {
+  const center = Number(event.centerTimestampMs);
+  const ruleset = configuration.nextVariant.rulesetId;
+  if (configuration.nextVariant.mode === "flow" && (event.type === "obstacle" || event.type === "arc" || event.type === "burst")) return { startMs: Number(event.intervalStartTimestampMs ?? center), endMs: Number(event.intervalEndTimestampMs ?? center) };
+  const collider = ruleset === FLOW_COLLIDER_RULESET || isBoxingColliderRuleset(ruleset);
+  let windowMs = collider ? Number((ruleset === FLOW_COLLIDER_RULESET ? configuration.nextFlowColliderSettings : configuration.nextBoxingColliderSettings).timingWindowMs) : prototypeJudgementDefaults.timingWindowBeforeMs;
+  const action = expectedAction(event);
+  if (action === "guard" && typeof event.checkpoint?.timingWindowMs === "number") windowMs = Number(event.checkpoint.timingWindowMs);
+  if (ruleset === BOXING_KNEE_RULESET && isKneeAction(action)) windowMs = Number(event.timingWindowMs);
+  const note = event.type === "note" || PUNCH_ACTIONS.includes(action) || isKneeAction(action);
+  const startMs = Math.min(center - windowMs, Number(event.intervalStartTimestampMs ?? center));
+  const endMs = Math.max(Number(event.intervalEndTimestampMs ?? center), collider && note ? effectivePlayNoteAfterWindowMs(center, windowMs) : center + windowMs);
+  return { startMs, endMs };
 }
 
 /** @param {readonly DataRecord[]} sourceEvents @param {string} contentPackageId @param {number} generation @param {DataRecord} sourceVariant @param {DataRecord} sourceProfile @param {DataRecord} sourceScoringSettings @param {DataRecord} sourceFlowColliderSettings @param {DataRecord} [sourceBoxingColliderSettings] @param {DataRecord} [sourceKneeColliderSettings] */
