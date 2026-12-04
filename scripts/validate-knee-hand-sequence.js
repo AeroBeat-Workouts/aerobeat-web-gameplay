@@ -1,6 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { advanceKneeHandSequence, createKneeHandSequenceConfig, createKneeHandSequenceState, getKneeHandSequenceView } from "../src/knee-hand-sequence.js";
 
 // Arbitrary synthetic test values, NOT video measurements or device-tuned defaults.
@@ -170,4 +171,130 @@ test("expired, duplicate, rollback and malformed config fail without contact", (
   const reused = frame(500, 1); reused.input.latestEvidence.measuredSourceFrameId = "f400";
   assert.equal(advanceKneeHandSequence(config, s, reused).reason, "frame_reused");
   for (const patch of [{ hands: [] }, { hands: ["left", "left"] }, { holdDurationMs: 0 }, { maxProgressStep: 2 }, { phases: { ...config.phases, contactMs: 300 } }, { pathRadius: NaN }, { trails: { left: [{ x: 0, y: 0 }, { x: 0, y: 0 }] } }]) assert.throws(() => createKneeHandSequenceConfig({ ...config, ...patch }), TypeError);
+});
+
+// Synthetic clock-boundary cases; these do not represent installed/device proof.
+function stationaryFrame(measurementMs, songMs, y = 2) {
+  const f = frame(measurementMs, y);
+  f.timelinePositionMs = songMs;
+  return f;
+}
+
+test("fresh stationary-song samples bank no additional hold duration", () => {
+  let s = step(createKneeHandSequenceState(), 0);
+  for (const measurementMs of [10, 50, 100, 150, 200, 250, 300]) {
+    s = advanceKneeHandSequence(config, s, stationaryFrame(measurementMs, 0));
+    assert.equal(s.phase, "hold"); assert.equal(s.holdSinceMs, 0);
+    assert.equal(s.lastSongTimeMs, 0); assert.equal(s.lastMeasurementMs, measurementMs);
+    assert.equal(s.lastFrameId, `f${measurementMs}`);
+    assert.equal(s.terminalContact, false);
+  }
+  s = advanceKneeHandSequence(config, s, stationaryFrame(350, 100));
+  assert.equal(s.phase, "hold");
+  s = advanceKneeHandSequence(config, s, stationaryFrame(400, 200));
+  assert.equal(s.phase, "wait", "only actual elapsed song time completes the hold");
+});
+
+test("fresh stationary descent samples validate geometry without banking progress or terminal contact", () => {
+  let s = step(waiting(), 400, 1.5);
+  const progress = s.progress;
+  for (const [measurementMs, y] of [[410, 1.2], [420, 1]]) {
+    s = advanceKneeHandSequence(config, s, stationaryFrame(measurementMs, 400, y));
+    assert.equal(s.phase, "descent"); assert.equal(s.reason, null);
+    assert.deepEqual(s.progress, progress); assert.equal(s.terminalContact, false);
+    assert.equal(s.lastFrameId, `f${measurementMs}`); assert.equal(s.lastMeasurementMs, measurementMs);
+  }
+  s = step(s, 450, 1); assert.deepEqual(s.progress, { left: .5, right: .5 });
+  s = step(s, 550, .5); s = step(s, 650, .5); s = step(s, 750, .5);
+  const plateau = advanceKneeHandSequence(config, s, stationaryFrame(760, 750, 0));
+  assert.equal(plateau.phase, "descent"); assert.deepEqual(plateau.progress, s.progress);
+  assert.equal(plateau.contactTimeMs, null); assert.equal(plateau.terminalContact, false);
+  const resumed = step(plateau, 800, 0);
+  assert.equal(resumed.contactTimeMs, 800); assert.equal(resumed.terminalContact, true);
+  assert.equal(step(resumed, 810, 0).terminalContact, false);
+});
+
+test("stationary song time still rejects stale/lost/identity/gap/evidence/path violations", () => {
+  const s = step(waiting(), 400, 1.5);
+  /** @type {Array<[string, string, (f: ReturnType<typeof stationaryFrame>) => void]>} */
+  const cases = [
+    ["stale", "stale_evidence", f => { f.timestampMs += 51; f.timelinePositionMs += 51; }],
+    ["lost", "upper_body_lost", f => { f.upperBodyTracked = false; }],
+    ["cancel", "cancelled", f => { f.cancelled = true; }],
+    ["source", "identity_changed", f => { f.input.sourceIdentity = "camera2"; }],
+    ["calibration", "identity_changed", f => { f.calibrationId = "cal2"; f.input.latestEvidence.calibrationId = "cal2"; for (const a of f.input.latestEvidence.anchors) a.calibrationId = "cal2"; }],
+    ["gap", "sample_gap", () => {}],
+    ["frozen", "required_hand_absent", f => { f.input.latestEvidence.provenance = "frozen"; }],
+    ["absent", "required_hand_absent", f => { f.input.latestEvidence.anchors.pop(); }],
+    ["confidence", "required_hand_absent", f => { f.input.latestEvidence.anchors[0].confidence = .4; }],
+    ["anchor calibration", "required_hand_absent", f => { f.input.latestEvidence.anchors[0].calibrationId = "other"; }],
+    ["outside corridor", "path_departure", f => { f.input.latestEvidence.anchors[0].x += 1; }],
+    ["progress shortcut", "path_departure", f => { for (const a of f.input.latestEvidence.anchors) a.y = 2.5 / 3; }],
+    ["backtrack", "path_departure", f => { for (const a of f.input.latestEvidence.anchors) a.y = .5 / 3; }]
+  ];
+  for (const [name, reason, mutate] of cases) {
+    const f = stationaryFrame(name === "gap" ? 501 : 410, 400, 1);
+    mutate(f);
+    const rejected = advanceKneeHandSequence(config, s, f);
+    assert.equal(rejected.reason, reason, name);
+    assert.deepEqual(rejected.progress, {}, name); assert.equal(rejected.terminalContact, false, name);
+  }
+  let early = step(waiting(), 400, 1.5);
+  early = step(early, 500, 1); early = step(early, 600, .5);
+  const terminal = advanceKneeHandSequence(config, early, stationaryFrame(610, 600, 0));
+  assert.equal(terminal.reason, "early_terminal"); assert.equal(terminal.terminalContact, false);
+  const hold = step(createKneeHandSequenceState(), 0);
+  assert.equal(advanceKneeHandSequence(config, hold, stationaryFrame(10, 0, 1)).reason, "early_departure");
+});
+
+test("genuinely backward song time and non-increasing measurement time still fail", () => {
+  const s = step(waiting(), 400, 1.5);
+  for (const [measurementMs, songMs] of [[410, 399], [399, 400], [400, 400]]) {
+    const f = stationaryFrame(measurementMs, songMs, 1);
+    f.input.latestEvidence.measuredSourceFrameId = `new-frame:${measurementMs}:${songMs}`;
+    const rejected = advanceKneeHandSequence(config, s, f);
+    assert.equal(rejected.reason, "clock_rollback"); assert.equal(rejected.terminalContact, false);
+  }
+});
+
+test("exact actual 0635 public trace survives its stationary-song sample and contacts once after resumption", () => {
+  // Original controlled-CV observations. Do not repair timestamps, interpolate
+  // evidence, or compare corrected post-defect views with the old failed run.
+  const fixture = JSON.parse(readFileSync(new URL("../fixtures/knee-clock-plateau-0635.json", import.meta.url), "utf8"));
+  assert.equal(fixture.frames.length, 98);
+  const original = JSON.stringify(fixture);
+  const event = fixture.event;
+  const c = createKneeHandSequenceConfig({ ...event.kneeHandSequence, hands: event.hands, phases: event.phases });
+  let s = createKneeHandSequenceState(), beforeDefectMatches = 0;
+  const contacts = [];
+  for (const [index, row] of fixture.frames.entries()) {
+    // GP skips a judged sequence entirely. The contact is irreversible and must
+    // not be counted again merely because a later publication retains its view.
+    if (contacts.length || !row.sequence || row.session.state !== "playing") continue;
+    const e = row.input.latestEvidence, previous = s;
+    const sameFreshFrame = e?.provenance === "measured" && e.measuredSourceFrameId === s.lastFrameId && e.measurementTimestampMs === s.lastMeasurementMs && e.calibrationId === s.calibrationId && row.input.sourceIdentity === s.sourceIdentity && row.session.timestampMs - e.measurementTimestampMs >= 0 && row.session.timestampMs - e.measurementTimestampMs <= c.freshnessMs;
+    if (!sameFreshFrame) s = advanceKneeHandSequence(c, s, {
+      timestampMs: row.session.timestampMs, timelinePositionMs: row.session.timelinePositionMs,
+      calibrationId: row.session.calibrationId, upperBodyTracked: row.safety.ready, input: row.input
+    });
+    if (index < 74) {
+      assert.deepEqual(getKneeHandSequenceView(c, s, row.session.timelinePositionMs), row.sequence.view, `actual pre-defect view ${index}`);
+      beforeDefectMatches += 1;
+    }
+    if (index === 74) {
+      assert(Math.abs(row.session.timelinePositionMs - 3242.666666666667) < .001);
+      assert(Math.abs(e.measurementTimestampMs - previous.lastMeasurementMs - 7.1) < .001);
+      assert.equal(row.session.timestampMs - e.measurementTimestampMs, 0);
+      assert.equal(s.lastSongTimeMs, previous.lastSongTimeMs);
+      assert.equal(s.phase, "descent"); assert.equal(s.reason, null);
+      assert.deepEqual(s.progress, previous.progress); assert.equal(s.terminalContact, false);
+      assert.equal(s.lastFrameId, e.measuredSourceFrameId);
+    }
+    assert.notEqual(s.phase, "failed", `actual frame ${index}: ${s.reason}`);
+    if (s.terminalContact && !sameFreshFrame) contacts.push(s.contactTimeMs);
+  }
+  assert(beforeDefectMatches > 60);
+  assert.equal(contacts.length, 1);
+  assert(Math.abs(contacts[0] - 3360) < 1, `actual resumed contact ${contacts[0]}`);
+  assert.equal(JSON.stringify(fixture), original, "actual source observations/times must remain unchanged");
 });

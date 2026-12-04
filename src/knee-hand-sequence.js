@@ -127,7 +127,8 @@ export function advanceKneeHandSequence(config, state, frame) {
     if (state.lastMeasurementMs !== measurementMs) return reset("frame_reused");
     return freezeState(next); // Render ticks cannot extend a hold or move along a path.
   }
-  if (state.lastMeasurementMs !== null && (measurementMs <= state.lastMeasurementMs || songMs <= /** @type {number} */ (state.lastSongTimeMs))) return reset("clock_rollback");
+  if (state.lastMeasurementMs !== null && (measurementMs <= state.lastMeasurementMs || songMs < /** @type {number} */ (state.lastSongTimeMs))) return reset("clock_rollback");
+  const stationarySongTime = songMs === state.lastSongTimeMs;
   Object.assign(next, { lastFrameId: evidence.measuredSourceFrameId, lastMeasurementMs: measurementMs, lastSongTimeMs: songMs, calibrationId: frame.calibrationId, sourceIdentity: input.sourceIdentity });
   if (state.lastMeasurementMs !== null && (measurementMs - state.lastMeasurementMs > config.maxSampleGapMs || songMs - /** @type {number} */ (state.lastSongTimeMs) > config.maxSampleGapMs)) return reset("sample_gap");
   if (songMs < config.phases.holdStartMs) return freezeState({ ...next, phase: "prepare", holdSinceMs: null, progress: {} });
@@ -150,6 +151,8 @@ export function advanceKneeHandSequence(config, state, frame) {
   }
   const terminal = config.hands.every(hand => next.progress[hand] >= config.terminalProgress && distance(points[hand], config.trails[hand].at(-1)) <= config.terminalRadius);
   if (terminal && songMs < config.phases.contactMs - config.contactToleranceMs) return reset("early_terminal");
+  // Fresh samples can share an audio-clock position. Validate them without extra credit.
+  if (stationarySongTime) return freezeState({ ...next, progress: { ...state.progress } });
   if (terminal) Object.assign(next, { phase: "recovery", terminalContact: true, contactTimeMs: songMs });
   return freezeState(next);
 }
