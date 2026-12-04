@@ -7,6 +7,44 @@ Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
 
 ## Current action and approval
 
+### Stationary-song correction intake — December4,07:13 ET
+
+C19 handed approved dfe2c3dc01a9168e142e58b8fa63723233de6426 (tree6dc60757d8adbe474189d354756cbddd30e586d0) to this owning combined SDK under C4's explicit06:45 direction. It is an exact9531 descendant. Lead71 claims assembly vzbl.1.4, checkpoints this plan, then merges that existing fix without rewriting it. Parent runs normal npm test, existing Chromium gate and existing paired public conversion/export/SDK fixtures; stop after these pass and return final commit/tree to C19/C4. No live app/hardware, renderer, schema or deployment changes. Actual app rebuild/rerun belongs C19/assembly17ymz under a new C4 window.
+
+**Observed failure:** C19's actual private da35/9531 trace has a fresh+7.1ms,age0 measured frame at the same song3242.666667ms. Old reducer permanently reports clock_rollback; unchanged replay matches96/96 public observations. This is reported actual trace evidence, not a parent rerun.
+
+**Expected behavior:** Fresh equal-song samples retain state with zero additional hold/path/contact credit; genuine backwards clocks and every safety/geometry/identity/freshness gate still reject.
+
+**Execution path:** Native measured evidence plus audio clock reaches advanceKneeHandSequence; the old songMs<=lastSongTimeMs condition resets before descent can continue.
+
+**Root cause:** Equality is incorrectly classified as rollback. Parent directly reviewed that old predicate and the five-line incoming correction. This causal condition matches the retained trace.
+
+**Alternatives:** Prior camera-coordinate wrong_collider was a separate driver defect. No stale frame is established here: measurement advances and age=0. No renderer-rate cause is established.
+
+**Previous fixes:**9531 fixed begun reservations, not this clock predicate; do not retry reservation/driver changes as a substitute.
+
+**Unknowns:** A fixed actual app result is not yet known. C19's new authorized rebuild/window resolves that; source replay cannot.
+
+**Minimal reproduction:** Two valid fresh measured frames with advancing measurement time and equal song time while a knee path is active. The old predicate resets on the second.
+
+**Verification:** Existing incoming49 coordinator/sequence cases include the actual98-publication trace: remain in descent at the old failure, contact once near3360ms after song time advances. Preserve all negatives and ordinary/Mixed checks; use the existing actual public SDK fixtures, not a new simulator.
+
+**Recommended fix:** Merge exact approved dfe2c3d. It changes <= to < for song rollback, validates stationary geometry and restores prior progress before returning without terminal credit. No new tolerance or fallback.
+
+```text
+Problem: Fresh equal-song samples cancel knee paths.
+Observed symptom: clock_rollback at3242.666667ms with advancing fresh measurement.
+Root cause: Song equality is included in the rollback predicate.
+Evidence: Incoming actual trace/replay plus direct five-line source review.
+Failed approaches: No prior fix for this predicate; other driver/reservation defects are separate.
+Corrective action: Intake the approved exact C19 correction; retain all gates and zero credit.
+Verification test: Existing49 cases/98-publication fixture plus ordinary/Mixed public boundary.
+Related files/components: knee-hand-sequence.js, existing validator/fixture and this plan.
+Remaining uncertainty: Fixed assembled app/device result awaits C19's authorized rerun.
+```
+
+### Original approved authored-mode slice
+
 Coordinator43415 approved this isolated non-UI patch at19:38. Do not edit C19's shared worktree, Boxing collision, assembly projection, UI or live build. Tell C19 the session-coordinator.js hunks before edits. His merge remains after Infinite. Derrick's cue design is a separate gate and is not approved for runtime UI.
 
 Add configureAuthoredModePlan({plan,flowConfiguration,boxingConfiguration,equipmentConfigIdentities:{flow,boxing}},options?) before the run. Prebind both existing canonical equipment identity records: a clock jump can skip an entire mode, but its real expired notes must still receive the correct score partition without invented identity or deferred misses. Consume the existing deterministic planner's Mixed output, not a runtime detector. The authoritative audio clock alone selects the baked mode. Preserve calibration, existing earned judgements and each mode's scoring identity. Reset incompatible motion history at a real mode cut. Ordinary configureContent and same-mode applyLiveChartSwap retain their existing behavior; do not relax the latter's restrictions.
