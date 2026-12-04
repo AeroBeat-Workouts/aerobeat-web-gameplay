@@ -1,6 +1,6 @@
 # Authored Mixed mode in the real coordinator
 
-Status: combined Mixed / typed-knee SDK source verified in isolated .mixed-knee-mode-runtime. Complete normal checks and unit chain pass, including37 hand/Mixed tests. Parent actual loaded-v2 boundary passes6 normal/VR cases plus one Mixed normal/knee/scoring/seek case. Not assembled, installed or released.
+Status: approved C19 begun-reservation fix merged into combined Mixed / typed-knee SDK source in isolated .mixed-knee-mode-runtime. Focused, full normal check/unit/integration and Chromium gates pass. Parent paired public7 recheck pending on this merge; its prior7/7 applies to the earlier combined pin. Not assembled, installed or released.
 Owner: Mixed/Direction Lead, session-71ffe928-8498-46be-9215-f39fd4eb9f07.
 Assembly Bead: aerobeat-web-assembly-vzbl.1, parent vzbl.
 Base: gameplay49c1c242f9250cfb2c4052e8bde8eecf849e1620 in .mixed-mode-runtime.
@@ -95,3 +95,13 @@ Remaining uncertainty: runner issue RESOLVED; source browser PASS exit0. Actual 
 ```
 
 At04:21 the remaining existing `npm run test:integration` also PASSED, exit0: sole v6 Flow collider identity and canonical non-note intervals. All normal check/unit/public-integration gates and the existing Chromium gate have now passed on this unchanged combined runtime; already-green checks were not rerun. Only this plan and README changed during the follow-up. The private Playwright link reuses the existing installation, with no shared dependency/runtime/test-runner edits. Stop source verification here; actual client nonempty-knee/calibration/device/generation acceptance remains with the named owners.
+
+## Begun-reservation merge — 2026-12-04 04:32 ET
+
+C4 approved this bounded SDK source merge via C19 at04:27. New assigned child aerobeat-web-assembly-vzbl.1.3 is created/claimed by actual actor session-c67f02cd-450e-4777-8e3e-ad35e950413b; do not reopen .1.2 or close the parent. Merge parents are clean combined84fc2c260fe6692cfb369611a5afb1102b9b456f and C19's exact1624eaebb19a3fb1f601ab32334e51b7bb3a41c3 (parenta75caa5). The merge applied automatically without conflicts or extra product edits.
+
+The inherited26-line coordinator change retains each begun knee's original normalized event, reducer, runtime geometry and immutable scoring truth through recovery across paused mode/ruleset changes. Cancellation remains terminal; retained cancelled actions finalize normally even after Flow is selected. Live cuts strictly inside old or incoming full preparation-through-recovery reservations reject transactionally; a seam exactly at recovery end retains original hold/truth. Existing Mixed prebound identities, immutable segments, exact audio-clock cuts, seek/reset behavior and all original/combined tests remain unchanged.
+
+Actual post-merge results, all exit0: `node scripts/validate-authored-mode-plan.js`; `node --test scripts/validate-knee-hand-coordinator.js scripts/validate-knee-hand-sequence.js`; complete `npm test` (normal check, unit chain and public integration); `npm run test:browser` (existing Chromium SDK runner); `git diff --check`. No tests weakened, disabled or replaced. C19's additional reservation regressions are inherited intact, alongside the three existing combined Mixed regressions. No proof framework, UI, assembly, foreign checkout, current0.1.3 or legacy-leg fallback edits.
+
+Source changes relative84fc2c2: only src/session-coordinator.js, scripts/validate-knee-hand-coordinator.js and README.md from C19, plus this plan and current test-count wording. Publish coherent merge to origin review/mixed-knee-coordinator; keep child .1.3 OPEN for parent's next executable check: repeat the existing paired public producer→binary-loaded-v2→composer/One-hand→combined SDK seven-case boundary on the new pin. Parent owns its separate approved real-store import lane. These synthetic source/browser results are not assembled, calibrated-device or installed acceptance.
