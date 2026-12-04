@@ -283,6 +283,71 @@ test("normal punch route and non-knee score partition still work", () => {
   }
 });
 
+for (const hands of [["left", "right"], ["left"], ["right"]]) {
+  test(`paused future swaps keep original ${hands.join("+")} geometry and cancellation across Normal/VR`, () => {
+    const modifiers = hands.length === 1 ? [`one_handed_${hands[0]}`] : [];
+    const c = ready([action(hands)], true, modifiers);
+    for (const t of [100, 200, 300, 400, 500]) send(c, t, 2, hands.length === 1 ? { onlyHand: hands[0] } : {});
+    c.pause(520);
+    const before = c.getSnapshot();
+    const originalTrails = before.kneeHandSequences[0].trails;
+    assert.equal(before.kneeHandSequences[0].view.sequencePhase, "cancelled");
+    for (const rulesetId of ["boxing_collider_v1", "boxing_collider_vr_v1", "boxing_collider_v1"]) {
+      const next = { ...variant(), variantId: `next-${rulesetId}`, rulesetId, modifierIds: [...variant().modifierIds, ...modifiers].sort(), scoreIdentityHash: hash("e") };
+      const replacement = { ...action(hands), variantId: next.variantId };
+      for (const trail of Object.values(replacement.kneeHandSequence.trails)) for (const point of trail) point.x += .5;
+      c.applyFutureContent({ packageId: "actual-selected-package", selectedVariant: next, resolvedEvents: [replacement] });
+      assert.deepEqual(c.getSnapshot().kneeHandSequences, before.kneeHandSequences);
+      assert.equal(c.getSnapshot().kneeHandSequences[0].trails, originalTrails, "never normalize/retarget the retained original event");
+      assert.deepEqual(c.getJudgements(), []);
+    }
+  });
+}
+
+test("a scored knee keeps its old judgement and partition through recovery and a mode swap", () => {
+  const c = ready(); hold(c); descend(c); send(c, 1100, 0);
+  c.pause(1120);
+  const before = c.getSnapshot();
+  const judgements = c.getJudgements(); const partitions = c.getScorePartitions();
+  c.applyFutureContent({ packageId: "actual-selected-package", selectedVariant: { ...variant(), variantId: "next-vr", rulesetId: "boxing_collider_vr_v1", scoreIdentityHash: hash("e") }, resolvedEvents: [] });
+  assert.deepEqual(c.getSnapshot().kneeHandSequences, before.kneeHandSequences);
+  assert.deepEqual(c.getJudgements(), judgements);
+  assert.deepEqual(c.getScorePartitions(), partitions);
+});
+
+test("a retained cancelled knee finalizes under its original truth after switching to Flow", () => {
+  const c = ready(); hold(c); c.pause(520);
+  c.applyFutureContent({ packageId: "actual-selected-package", selectedVariant: { ...variant(false), variantId: "next-flow", mode: "flow", rulesetId: "flow_colliders_v1", scoreIdentityHash: hash("e") }, resolvedEvents: [] });
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "cancelled");
+  assert.equal(c.resume(521).accepted, true);
+  for (const t of [522, 523, 524]) c.advance({ timestampMs: t, clock: clock(500, false) });
+  const sample = evidence(1051, 0);
+  c.advance({ timestampMs: 1061, clock: clock(1051), input: input(sample), equipmentPoses: poses(sample).map(pose => ({ ...pose, mode: "flow", geometryIdentity: "aerobeat/saber_capsule_v1" })) });
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]], "cancelled progress cannot resurrect after a mode change");
+  assert.deepEqual(c.getScorePartitions()[0].scoreIdentityHash, hash("c"));
+});
+
+test("live cuts inside either old or incoming full knee reservation refuse transactionally", () => {
+  const next = { ...variant(), variantId: "next-chart", chartId: "next-chart" };
+  const incoming = { ...action(), variantId: next.variantId, chartId: next.chartId };
+  for (const c of [ready(), ready([punch()])]) {
+    const before = c.getSnapshot();
+    assert.throws(() => c.applyLiveChartSwap({ packageId: "sibling", selectedVariant: next, resolvedEvents: [incoming], switchAtMs: 700, spawnLeadMs: 100 }), error => error.code === "live_chart_swap_events_in_flight");
+    assert.equal(c.getSnapshot(), before);
+  }
+});
+
+test("a safe live cut at recovery end preserves held progress and original score truth", () => {
+  const c = ready(); hold(c);
+  const before = c.getSnapshot();
+  c.applyLiveChartSwap({ packageId: "sibling", selectedVariant: { ...variant(), variantId: "next-chart", chartId: "next-chart", scoreIdentityHash: hash("e") }, resolvedEvents: [], switchAtMs: 1200, spawnLeadMs: 100 });
+  assert.deepEqual(c.getSnapshot().kneeHandSequences, before.kneeHandSequences);
+  assert.equal(c.getSnapshot().kneeHandSequences[0].trails, before.kneeHandSequences[0].trails);
+  descend(c);
+  assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
+  assert.deepEqual(c.getScorePartitions()[0].scoreIdentityHash, hash("c"));
+});
+
 test("malformed timed DTOs and old measured-leg events reject transactionally", () => {
   const c = ready(); hold(c); const before = c.getSnapshot();
   const malformed = [

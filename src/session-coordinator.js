@@ -515,12 +515,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
             if (equipmentConfigIdentityValue === null && nextEquipmentPoses.size === 1) equipmentConfigIdentityValue = [...nextEquipmentPoses.values()][0].configIdentity.value;
           } else activateEquipmentPoses(nextEquipmentPoses);
           captureEvidenceForTimeline();
+          // A paused mode change can retain a cancelled original action until
+          // recovery. Its own immutable truth still owns finalization, not the new mode.
+          if (kneeHandSequences.size > 0) evaluateKneeHandSequences();
           if (variant?.rulesetId === FLOW_COLLIDER_RULESET) {
             evaluateFlowColliderNotesAndBombs();
             evaluateFlowObstacles();
             applyPendingColliderHazards();
           } else if (isBoxingColliderRuleset(variant?.rulesetId)) {
-            evaluateKneeHandSequences();
             if (handSequenceOnly) finalizeBoxingColliderEvents();
             else evaluateBoxingColliderNotes();
             // B12 (0.0.58): boxing obstacle checkpoints (squat / weave_left /
@@ -696,13 +698,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const nextObstaclesEnabled = source.obstaclesEnabled === undefined ? obstaclesEnabled : source.obstaclesEnabled;
     const nextShadowVariants = source.shadowVariants === undefined ? shadowVariants : normalizeShadowVariants(source.shadowVariants);
     // When the mode changes (flow ↔ boxing), the old-mode events are structurally
-    // incompatible with the new mode's evaluation path. Do not preserve them;
+    // incompatible with the new mode's evaluation path. Do not preserve them,
+    // except a begun timed knee's original reservation/reducer through recovery;
     // re-resolve the full beat content for the new mode. Same-mode variant swaps
     // (difficulty/modifier changes) still preserve past/judged/active events.
     const modeChanged = variant !== null && (variant.mode !== nextVariant.mode || isBoxingColliderRuleset(variant.rulesetId) && isBoxingColliderRuleset(nextVariant.rulesetId) && variant.rulesetId !== nextVariant.rulesetId);
     // A paused swap starts a fresh partition for its new events, as before live swaps existed.
     liveSwapScoreVariant = null;
-    const preserve = new Map(events.filter((event) => shouldPreserveEvent(event) && (!modeChanged || event.variantId === nextVariant.variantId)).map((event) => [String(event.eventId), event]));
+    const preserve = new Map(events.filter((event) => shouldPreserveEvent(event) && (!modeChanged || event.variantId === nextVariant.variantId || begunKneeHandReservation(event))).map((event) => [String(event.eventId), event]));
     const lineage = new Set([...preserve.values()].flatMap((event) => lineageIds(event)));
     const merged = [...preserve.values()];
     const acceptedNextEvents = [];
@@ -793,6 +796,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       (source.boxingColliderSettings !== undefined && isBoxingColliderRuleset(current.rulesetId) && boxingColliderSettingsIdentity(normalizeBoxingColliderSettings(source.boxingColliderSettings, nextVariant)) !== boxingColliderSettingsIdentity(boxingColliderSettings)) ||
       (source.kneeColliderSettings !== undefined && current.rulesetId === BOXING_KNEE_RULESET && kneeColliderSettingsIdentity(normalizeKneeColliderSettings(source.kneeColliderSettings, nextVariant)) !== kneeColliderSettingsIdentity(kneeColliderSettings));
     if (settingsMismatch) throw gameplayError("live_chart_swap_settings_mismatch", "Live chart swaps require identical profile, scoring and collider settings");
+    if ([...kneeHandSequences.values()].some(({ config }) => config.phases.prepareStartMs < switchAtMs && switchAtMs < config.phases.recoveryEndMs)) throw gameplayError("live_chart_swap_events_in_flight", "A live cut must not cross a knee hand reservation");
     const retained = events.filter((event) => Number(event.centerTimestampMs) < switchAtMs);
     const retainedIds = new Set(retained.map((event) => String(event.eventId)));
     if ([...judgedIds, ...activeIds].some((id) => !retainedIds.has(id))) throw gameplayError("live_chart_swap_events_in_flight", "Judged or active events lie at or after the switch point");
@@ -803,7 +807,13 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (record.variantId === undefined || record.variantId === nextVariant.variantId) { own.push(entry); continue; }
       if (!retainedIds.has(String(record.eventId))) throw gameplayError("live_chart_swap_events_mismatch", "Foreign events must be events this run keeps before the switch point");
     }
-    const future = normalizeEvents(own, nextVariant).filter((event) => Number(event.centerTimestampMs) >= switchAtMs);
+    const normalizedOwn = normalizeEvents(own, nextVariant);
+    if (normalizedOwn.some((event) => {
+      if (!isKneeHandAction(expectedAction(event))) return false;
+      const { phases } = kneeHandConfiguration(event);
+      return phases.prepareStartMs < switchAtMs && switchAtMs < phases.recoveryEndMs;
+    })) throw gameplayError("live_chart_swap_events_in_flight", "A live cut must not cross an incoming knee hand reservation");
+    const future = normalizedOwn.filter((event) => Number(event.centerTimestampMs) >= switchAtMs);
     const takenIds = new Set([...retainedIds, ...future.map((event) => String(event.eventId))]);
     const incoming = future.map((event) => retainedIds.has(String(event.eventId)) ? renameSplicedEvent(event, takenIds) : event);
     const merged = [...retained, ...incoming];
@@ -2294,8 +2304,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     synchronizeKneeHandSequences(true);
   }
 
+  /** The reducer's original normalized event owns its full reservation, even after cancellation.
+   * @param {DataRecord} event */
+  function begunKneeHandReservation(event) {
+    const sequence = kneeHandSequences.get(String(event.eventId));
+    return sequence?.event === event && timelinePositionMs >= sequence.config.phases.prepareStartMs && timelinePositionMs < sequence.config.phases.recoveryEndMs;
+  }
   /** @param {DataRecord} event */
-  function shouldPreserveEvent(event) { return Number(event.centerTimestampMs) <= timelinePositionMs || judgedIds.has(String(event.eventId)) || activeIds.has(String(event.eventId)); }
+  function shouldPreserveEvent(event) { return Number(event.centerTimestampMs) <= timelinePositionMs || judgedIds.has(String(event.eventId)) || activeIds.has(String(event.eventId)) || begunKneeHandReservation(event); }
   /** @param {DataRecord} event @returns {DataRecord} */
   function truthForEvent(event) {
     const truth = eventTruth.get(event);
