@@ -74,13 +74,13 @@ function mixedSend(c, song) {
 function headingPlan(cuts = [50, 1300, 3000, 4000], variant = "ninety") {
   const completeCuts = variant === "full-circle" ? [...cuts, ...Array.from({ length: 8 }, (_, i) => 5000 + i * 1000)] : cuts;
   return { variant, initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: completeCuts.map((cutTimeMs, i) => {
-    const position = variant === "full-circle" ? (i + 1) % 12 : [1, 2, 1, 0][i];
-    return { id: `${variant}:authored:heading-${i}`, sourceCandidateId: `heading-${i}`, sourceCandidateKind: "authored", cueTimeMs: cutTimeMs, cutTimeMs, authoredBeat: i + 1, state: { clockPosition: position || 12, headingDegrees: position * 30 } };
+    const position = variant === "full-circle" ? (i + 1) % 12 : variant === "lane-turns" ? [3, 1, 11, 0][i] : [1, 2, 1, 0][i];
+    return { id: `${variant}:authored:heading-${i}`, sourceCandidateId: `heading-${i}`, sourceCandidateKind: "authored", cueTimeMs: cutTimeMs - (variant === "lane-turns" ? 10 + i : 0), cutTimeMs, authoredBeat: i + 1, state: { clockPosition: position || 12, headingDegrees: position * 30 } };
   }) };
 }
 
 test("Heading rejects the full canonical knee preparation/recovery interval transactionally", () => {
-  for (const mixed of [false, true]) for (const variant of ["ninety", "full-circle"]) {
+  for (const mixed of [false, true]) for (const variant of ["ninety", "full-circle", "lane-turns"]) {
     const c = createAeroGameplaySessionCoordinator({ sessionId: `heading-knee-safety-${mixed}-${variant}` });
     if (mixed) c.configureAuthoredModePlan(mixedConfiguration());
     else c.configureContent(configuration([action()]));
@@ -94,7 +94,7 @@ test("Heading rejects the full canonical knee preparation/recovery interval tran
   }
 });
 
-for (const variant of ["ninety", "full-circle"]) test(`${variant} heading-only cut retains future native knee scoring and does not acquire or duplicate progress`, () => {
+for (const variant of ["ninety", "full-circle", "lane-turns"]) test(`${variant} heading-only cut retains future native knee scoring and does not acquire or duplicate progress`, () => {
   const c = createAeroGameplaySessionCoordinator({ sessionId: "heading-native-knee", countdownStepMs: 1 });
   c.configureContent(configuration([action()]));
   c.configureAuthoredHeadingPlan(headingPlan(undefined, variant));

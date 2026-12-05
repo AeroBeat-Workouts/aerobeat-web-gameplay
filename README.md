@@ -97,6 +97,14 @@ The audio clock selects the incoming heading at its cut time. Snapshot `authored
 
 Assembly must project real controller evidence prospectively from the same plan and frame audio time, then transform the visible lane into the matching fixed world. This SDK does not rotate the headset or world. Seek and restart reconstruct the authored state; configuring ordinary content or a new Mixed plan clears the heading plan. Source tests do not establish assembled VR or physical-device acceptance.
 
+### Opt-in lane-turns heading
+
+The same `configureAuthoredHeadingPlan` API accepts `variant: "lane-turns"`. Its closed plan has exactly `variant`, `initialState` and `transitions`; `cueDurationMs` and `schemaVersion` are forbidden. Each transition keeps the existing seven fields (`id`, `sourceCandidateId`, `sourceCandidateKind`, `cueTimeMs`, `cutTimeMs`, `authoredBeat`, `state`) and canonical `lane-turns:<kind>:<candidate>` ID. Each independent warning interval `cutTimeMs - cueTimeMs` must be strictly positive; intervals need not match.
+
+Numeric clocks1–12 must match headings0–330 in30-degree increments (12 is0). The shortest signed turn between states must be exactly ±30, ±60 or ±90 degrees. Plans start and finish at12; empty plans stay forward, and there is no multiple-of12 cut-count rule. Legacy ninety/full-circle routes, optional uniform durations and rejection rules are unchanged.
+
+Lane turns reuse the existing audio-clock cursor, snapshots, incoming-heading projection contract, evidence clearing, score partitions, seeks and restarts. Native inclusive early/late demand and full knee-phase cut gates remain unchanged, including Mixed selected-segment filtering. Preparation and approach-free grace must be baked into producer charts; there is no runtime scoring immunity. Focused authored-heading and knee tests exercise this source API only. Parent Assembly owns the actual positive-package VR consumer and built/published acceptance.
+
 ### Combined Mixed / typed-knee SDK source checkpoint
 
 This isolated source combines the authored-mode history through `0456578` with C19's typed upper-body knee and global One-hand history through `a75caa5`. Segment selection rebuilds the selected chart's private knee reducers. Safe cuts exclude the complete canonical preparation-through-recovery interval; skipped Boxing segments finalize real knee misses into the prebound Boxing equipment partition. Incoming equipment validation uses the incoming chart's chosen-hand policy and singleton reservation before committing a cut. Canonical hands/phases, chart binding, runtime-only trails/tolerances, normal knee score routing and ordinary-note timing are unchanged.
