@@ -2,6 +2,12 @@
 
 Owner: bounded C19 implementation under parent Bead `aerobeat-web-assembly-4x3av`. No new Beads database. Source baseline gameplay `b8c7cc712f869a14003d56923feacbba7e870f8f`; assembly `7e717b9797e860cb5d1d3f6f271d05e4e40ef320`. C4 approval December4 23:32ET: add straight-only spacing to existing shared tuning and activate normally; other families and unsupported fallback stay unchanged. No commit/push, dependencies, browser, remote or delegates in this slice.
 
+## Completion
+
+The restrictions above describe the original coding-only worker pass. Parent committed/pushed gameplay429e0ce, pinned it in assembly3be and completed the actual normal import/calibration/Start check. Two intended straight tiers and two native Good hits, including changed high, were observed; both strict precontact PNG deadlines passed. C4 accepted functional height on December5 00:39. Existing real coordinator-centre tests/shared-helper wiring and actual native/rendered tier displacement satisfy alignment; the original observer incorrectly demanded equipment-anchor equality with the cue centre despite volume-contact scoring. Original exit2 remains preserved. Only a separate future helper was corrected; no native rerun or product retuning followed.
+
+Source Bead d3w is closed. Assembly4x3av is closed for functional height; human and publication scope belongs to cj4yw.13. Latest public3be has independent46-file/190protected-response HTTP verification. Human comfort and musical quality are not inferred. The assembly plan contains full evidence and remaining limitations.
+
 ## Exact observed failure
 
 Actual R2 normal height flow returned unavailable. Its three gaps were missing0.40WU spacing, no changed-height hit, and no changed-height draw/judge agreement. Genuine15e09 Easy preserved132events/45straights with rows11high/34middle/0low, matched source and schema2. Two genuine ordinary native hits succeeded, but all target Y values remained flat. Parent reports strict cleanup passed at04:24:50Z before inspection; no live browser is involved now. Evidence: assembly `.tmp/guard-height-r2/native/height-output/result.json`.
