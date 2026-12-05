@@ -400,6 +400,23 @@ function fullCircle(count = 12, kind = "authored", firstCut = 3000) {
     return { id: `full-circle:${sourceCandidateKind}:circle-${i}`, sourceCandidateId: `circle-${i}`, sourceCandidateKind, cueTimeMs: 0, cutTimeMs, authoredBeat: cutTimeMs / 500, state: { clockPosition: position || 12, headingDegrees: position * 30 } };
   }) }, 600);
 }
+// R2 binding exposed stale retired-leg predicates. Exercise supported demands
+// through the exported API; retain inclusive early/late rejection, not a bypass.
+for (const kind of ["boxing-knee-punch", "flow-bomb"]) {
+  const owner = kind === "boxing-knee-punch" ? { ...boxing, rulesetId: "boxing_collider_knee_v1" } : flow;
+  const target = kind === "boxing-knee-punch" ? event(owner, kind, 1000) : { ...event(owner, kind, 1000), type: "bomb", hand: "none" };
+  const game = createAeroGameplaySessionCoordinator({ sessionId: `authored-retired-predicate-${kind}` });
+  game.configureContent({ packageId: "mixed-package", selectedVariant: owner, resolvedEvents: [target], profileIdentity: profile });
+  assert.doesNotThrow(() => game.configureAuthoredHeadingPlan(fullCircle()), `${kind} safe route must reach native admission`);
+  const before = game.getSnapshot();
+  const endMs = kind === "boxing-knee-punch" ? 2000 : 1180;
+  for (const cut of [820, 1000, endMs]) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(fullCircle(12, "authored", cut)), { code: "authored_heading_cut_unsafe" });
+    assert.equal(game.getSnapshot(), before, `${kind} unsafe rejection remains transactional`);
+  }
+  for (const cut of [819.999, endMs + .001]) game.configureAuthoredHeadingPlan(fullCircle(12, "authored", cut));
+  game.destroy();
+}
 for (const count of [0, 12, 24]) for (const kind of ["authored", "detected"]) {
   const source = fullCircle(count, kind);
   const original = JSON.stringify(source);

@@ -2614,8 +2614,9 @@ function authoredEventSpan(event, configuration) {
   let windowMs = collider ? Number((ruleset === FLOW_COLLIDER_RULESET ? configuration.nextFlowColliderSettings : configuration.nextBoxingColliderSettings).timingWindowMs) : prototypeJudgementDefaults.timingWindowBeforeMs;
   const action = expectedAction(event);
   if (action === "guard" && typeof event.checkpoint?.timingWindowMs === "number") windowMs = Number(event.checkpoint.timingWindowMs);
-  if (ruleset === BOXING_KNEE_RULESET && isKneeAction(action)) windowMs = Number(event.timingWindowMs);
-  const note = event.type === "note" || PUNCH_ACTIONS.includes(action) || isKneeAction(action);
+  // Legacy measured-leg knees are rejected during normalization; upper-body
+  // knee drops already return their full phase span above.
+  const note = event.type === "note" || PUNCH_ACTIONS.includes(action);
   const startMs = Math.min(center - windowMs, Number(event.intervalStartTimestampMs ?? center));
   const endMs = Math.max(Number(event.intervalEndTimestampMs ?? center), collider && note ? effectivePlayNoteAfterWindowMs(center, windowMs) : center + windowMs);
   return { startMs, endMs };
