@@ -381,18 +381,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     return configureNormalizedContent(flow, nextOptions, { plan, equipmentConfigIdentities, segments: Object.freeze(segments) });
   }
 
-  /** Configure the closed planner's optional ninety plan after content/Mixed, before start. @param {unknown} value */
+  /** Configure the closed planner's optional heading plan after content/Mixed, before start. @param {unknown} value */
   function configureAuthoredHeadingPlan(value) {
     assertConfigured();
     if (state !== "idle" && state !== "calibrating" && state !== "completed") throw gameplayError("authored_heading_plan_locked", "Authored heading plans are configured between runs");
     const code = "authored_heading_plan_invalid";
     const plan = requireRecord(value, code, 1500000);
     requireDataRecordFields(plan, code, ["variant", "initialState", "transitions", "cueDurationMs"]);
-    if (plan.variant !== "ninety" || !Array.isArray(plan.transitions) || plan.transitions.length > 4096) throw gameplayError(code, "Expected a closed ninety plan");
+    if ((plan.variant !== "ninety" && plan.variant !== "full-circle") || !Array.isArray(plan.transitions) || plan.transitions.length > 4096) throw gameplayError(code, "Expected a closed ninety or full-circle plan");
+    const fullCircle = plan.variant === "full-circle";
     const cueDurationMs = Object.hasOwn(plan, "cueDurationMs") ? requireNonNegativeNumber(plan.cueDurationMs, code) : null;
     if (cueDurationMs === 0) throw gameplayError(code, "Cue duration must be positive");
-    const authoredRoute = plan.transitions.length > 0 && plan.transitions.every(transition => transition?.sourceCandidateKind === "authored");
-    if (!authoredRoute && plan.transitions.length % 4 !== 0) throw gameplayError(code, "Expected a complete detected ninety excursion");
+    const authoredRoute = !fullCircle && plan.transitions.length > 0 && plan.transitions.every(transition => transition?.sourceCandidateKind === "authored");
+    if (fullCircle ? plan.transitions.length % 12 !== 0 : !authoredRoute && plan.transitions.length % 4 !== 0) throw gameplayError(code, "Expected complete full-circle rotations or a complete detected ninety excursion");
     const offsets = [0, 1, 2, 1, 0, -1, -2, -1];
     let previousPosition = 0;
     /** @param {unknown} value @param {number} index */
@@ -405,7 +406,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         if (heading.headingDegrees !== position * 30 || (index === 0 ? position !== 0 : Math.min(distance, 12 - distance) !== 1) || (index === plan.transitions.length && position !== 0)) throw gameplayError(code, "Expected adjacent authored thirty-degree steps within clocks10 through2 ending forward12");
         previousPosition = position;
       } else {
-        const position = (offsets[index % offsets.length] + 12) % 12;
+        const position = fullCircle ? index % 12 : (offsets[index % offsets.length] + 12) % 12;
         if (heading.clockPosition !== (position || 12) || heading.headingDegrees !== position * 30) throw gameplayError(code, "Expected the planner's numeric clockwise thirty-degree state sequence");
       }
     }
@@ -421,7 +422,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       const cue = requireNonNegativeNumber(transition.cueTimeMs, code);
       const cut = requireNonNegativeNumber(transition.cutTimeMs, code);
       const beat = requireNonNegativeNumber(transition.authoredBeat, code);
-      if (typeof id !== "string" || id.length > 280 || id !== `ninety:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
+      if (typeof id !== "string" || id.length > 280 || id !== `${plan.variant}:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
       validateHeadingState(transition.state, index + 1);
       ids.add(id); cuts.push(cut); previousCut = cut; previousBeat = beat;
     }
@@ -2517,7 +2518,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       countdown, safety: Object.freeze({ ready: safetyReady, freshCalibrationRequired }), lease: leaseSnapshot,
       selectedVariant: variant ? publicVariant(variant) : null, profileIdentity, scoringSettings,
       authoredModePlan: authoredModePlan === null ? null : Object.freeze({ variant: "mixed", currentMode: variant?.mode ?? "flow", cursor: authoredModeCursor, segmentStartMs: authoredModePlan.segments[authoredModeCursor].startMs, nextTransition: /** @type {readonly DataRecord[]} */ (authoredModePlan.plan.transitions)[authoredModeCursor] ?? null }),
-      authoredHeadingPlan: authoredHeadingPlan === null ? null : Object.freeze({ variant: "ninety", currentState: authoredHeadingCursor === 0 ? authoredHeadingPlan.initialState : /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor - 1].state, cursor: authoredHeadingCursor, segmentStartMs: authoredHeadingCursor === 0 ? 0 : /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor - 1].cutTimeMs, nextTransition: /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor] ?? null }),
+      authoredHeadingPlan: authoredHeadingPlan === null ? null : Object.freeze({ variant: authoredHeadingPlan.variant, currentState: authoredHeadingCursor === 0 ? authoredHeadingPlan.initialState : /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor - 1].state, cursor: authoredHeadingCursor, segmentStartMs: authoredHeadingCursor === 0 ? 0 : /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor - 1].cutTimeMs, nextTransition: /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions)[authoredHeadingCursor] ?? null }),
       activeEventIds: Object.freeze([...activeIds].sort(compareCodePoints)), judgedEventIds: Object.freeze([...judgedIds].sort(compareCodePoints)),
       kneeHandSequences: kneeHandSequenceSnapshot(),
       judgements: Object.freeze([...judgements]), shadowJudgements: Object.freeze([...shadowJudgements]), obstacleOutcomes: Object.freeze([...obstacleOutcomes]), hazardOutcomes: Object.freeze([...hazardOutcomes]),

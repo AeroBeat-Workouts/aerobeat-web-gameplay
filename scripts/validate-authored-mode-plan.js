@@ -390,4 +390,108 @@ for (const kind of ["mixed", "heading"]) {
   }
   game.destroy();
 }
-console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, optional cue duration, manual thirty-degree routes and detected-route compatibility.");
+// Synthetic closed full-circle records follow the producer's numeric stateAt
+// sequence. They are SDK regressions, not generated musical positives.
+function fullCircle(count = 12, kind = "authored", firstCut = 3000) {
+  return withCueDuration({ variant: "full-circle", initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: Array.from({ length: count }, (_, i) => {
+    const position = (i + 1) % 12;
+    const cutTimeMs = firstCut + i * 4000;
+    const sourceCandidateKind = kind === "detected" ? (i % 2 ? "drop" : "section") : kind;
+    return { id: `full-circle:${sourceCandidateKind}:circle-${i}`, sourceCandidateId: `circle-${i}`, sourceCandidateKind, cueTimeMs: 0, cutTimeMs, authoredBeat: cutTimeMs / 500, state: { clockPosition: position || 12, headingDegrees: position * 30 } };
+  }) }, 600);
+}
+for (const count of [0, 12, 24]) for (const kind of ["authored", "detected"]) {
+  const source = fullCircle(count, kind);
+  const original = JSON.stringify(source);
+  const game = configured();
+  game.configureAuthoredHeadingPlan(source);
+  assert.equal(heading(game).variant, "full-circle");
+  assert.deepEqual(heading(game).currentState, { clockPosition: 12, headingDegrees: 0 });
+  for (const [i, cut] of source.transitions.entries()) {
+    game.seekTo(cut.cutTimeMs - 1); assert.equal(heading(game).cursor, i);
+    game.seekTo(cut.cutTimeMs);
+    assert.equal(heading(game).cursor, i + 1);
+    assert.deepEqual(heading(game).currentState, cut.state);
+    assert.equal(heading(game).segmentStartMs, cut.cutTimeMs);
+  }
+  assert.equal(heading(game).nextTransition, null);
+  assert.deepEqual(heading(game).currentState, { clockPosition: 12, headingDegrees: 0 });
+  game.seekTo(0); assert.equal(heading(game).cursor, 0);
+  assert.deepEqual(rows(game), []);
+  assert.equal(JSON.stringify(source), original);
+  game.configureAuthoredModePlan(configuration()); assert.equal(heading(game), null);
+  game.configureAuthoredHeadingPlan(source);
+  game.configureContent(flowConfiguration); assert.equal(heading(game), null);
+  game.configureAuthoredHeadingPlan(source); // same API also works without Mixed
+  game.reset(0); assert.equal(heading(game).cursor, 0);
+  assert.equal(heading(game).variant, "full-circle");
+  game.destroy();
+}
+{
+  const valid = fullCircle();
+  const game = configured();
+  game.configureAuthoredHeadingPlan(valid);
+  const before = game.getSnapshot();
+  const changed = fields => ({ ...valid, transitions: valid.transitions.map((t, i) => i === 0 ? { ...t, ...fields } : t) });
+  const badRoutes = [
+    ...[1, 4, 11, 13, 23].map(count => fullCircle(count)),
+    { ...valid, variant: "full_circle" },
+    { ...valid, initialState: { clockPosition: 1, headingDegrees: 30 } },
+    changed({ state: { clockPosition: 2, headingDegrees: 60 } }),
+    changed({ state: { clockPosition: 11, headingDegrees: 330 } }),
+    changed({ state: { clockPosition: "1", headingDegrees: 30 } }),
+    changed({ state: { clockPosition: 1, headingDegrees: "30" } }),
+    changed({ id: "ninety:authored:circle-0" }),
+    changed({ id: "full-circle:authored:other-candidate" }),
+    changed({ sourceCandidateKind: "unknown", id: "full-circle:unknown:circle-0" }),
+    changed({ cueTimeMs: 2401 }), changed({ cutTimeMs: undefined }),
+    changed({ authoredBeat: 15 }), changed({ cutTimeMs: 7000, cueTimeMs: 6400 }),
+    { ...valid, cueDurationMs: 0 }, { ...valid, effectiveTimeMs: 3000 },
+    { ...valid, transitions: valid.transitions.map((t, i) => ({ ...t, state: { clockPosition: i % 2 ? 12 : 1, headingDegrees: i % 2 ? 0 : 30 } })) }, // adjacent but no full rotation
+    { ...valid, transitions: valid.transitions.map((t, i) => ({ ...t, state: { clockPosition: 12 - (i + 1) % 12, headingDegrees: (12 - (i + 1) % 12) % 12 * 30 } })) } // reverse rotation
+  ];
+  for (const bad of badRoutes) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(bad), { code: "authored_heading_plan_invalid" });
+    assert.equal(game.getSnapshot(), before);
+  }
+  for (const cut of [1000, 2000, 4820, 6000]) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(fullCircle(12, "authored", cut)), { code: "authored_heading_cut_unsafe" });
+    assert.equal(game.getSnapshot(), before);
+  }
+  game.configureContent(flowConfiguration);
+  assert.throws(() => game.configureAuthoredHeadingPlan(fullCircle(12, "authored", 5000)), { code: "authored_heading_cut_unsafe" });
+  game.destroy();
+}
+{
+  const game = ready(fullCircle());
+  play(game, 4, 2996);
+  const before = game.getSnapshot();
+  assert.throws(() => send(game, 3000, "flow"), { code: "equipment_poses_invalid" });
+  assert.equal(game.getSnapshot(), before);
+  const earned = JSON.stringify(game.getJudgements());
+  send(game, 3000);
+  assert.equal(heading(game).variant, "full-circle");
+  assert.equal(heading(game).cursor, 1);
+  assert.equal(JSON.stringify(game.getJudgements()), earned);
+  assert.equal(game.getSnapshot().saberWristHistory.left_wrist, null);
+  assert.throws(() => game.configureAuthoredHeadingPlan(fullCircle()), { code: "authored_heading_plan_locked" });
+  send(game, 16000); // skip Boxing and several heading segments without contact
+  assert.equal(heading(game).cursor, 4);
+  assert.deepEqual(rows(game), [["flow-first", "hit"], ["boxing-middle", "miss"], ["flow-last", "miss"]]);
+  assert.equal(game.getSnapshot().session.calibrationId, "cal-1");
+  game.pause(16001);
+  assert.throws(() => game.configureAuthoredHeadingPlan(fullCircle()), { code: "authored_heading_plan_locked" });
+  game.advance({ timestampMs: 16002, clock: clock(47000, false) });
+  assert.equal(heading(game).cursor, 4, "paused clock advance is not a seek");
+  game.seekTo(47000); assert.equal(heading(game).cursor, 12);
+  assert.deepEqual(heading(game).currentState, { clockPosition: 12, headingDegrees: 0 });
+  assert.deepEqual(rows(game), []);
+  game.seekTo(7000); assert.equal(heading(game).cursor, 2);
+  game.seekTo(2999); assert.equal(heading(game).cursor, 0);
+  game.synchronizePausedClock({ timestampMs: 16003, clock: clock(11000, false) });
+  assert.equal(heading(game).cursor, 3);
+  game.requestStart(16004, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" }); assert.equal(heading(game).cursor, 0);
+  game.reset(16005); assert.equal(heading(game).cursor, 0);
+  game.destroy();
+}
+console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, cue durations, ninety compatibility and full-circle12/24/empty routes.");
