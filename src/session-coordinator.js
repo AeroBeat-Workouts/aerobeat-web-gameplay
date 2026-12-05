@@ -121,7 +121,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let boxingColliderSettings = /** @type {DataRecord} */ (defaultBoxingColliderSettings);
   let kneeColliderSettings = /** @type {DataRecord} */ (defaultKneeColliderSettings);
   /** Live presentation-aligned Boxer heights, separate from run-locked settings and authored events. */
-  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number}> | null} */ (null);
+  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number, straightTierSpacingWorldUnits?:number}> | null} */ (null);
   /** Private per-event reducer state; canonical event identity still owns scoring. */
   const kneeHandSequences = /** @type {Map<string,{event:DataRecord,config:ReturnType<typeof createKneeHandSequenceConfig>,state:ReturnType<typeof createKneeHandSequenceState>}>} */ (new Map());
   let events = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
@@ -445,9 +445,11 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function setBoxingHeightTuning(value) {
     const record = requireRecord(value, "boxing_height_tuning_invalid");
     const hasSpacing = Object.hasOwn(record, "tierSpacingWorldUnits");
-    if (Reflect.ownKeys(record).length !== (hasSpacing ? 3 : 2) || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY, offsets and optional tierSpacingWorldUnits only");
+    const hasStraightSpacing = Object.hasOwn(record, "straightTierSpacingWorldUnits");
+    if (Reflect.ownKeys(record).length !== 2 + Number(hasSpacing) + Number(hasStraightSpacing) || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY, offsets and optional tierSpacingWorldUnits/straightTierSpacingWorldUnits only");
     const spacing = hasSpacing ? record.tierSpacingWorldUnits : 0;
-    if (typeof spacing !== "number" || !Number.isFinite(spacing) || spacing < 0 || spacing > 1) throw gameplayError("boxing_height_tuning_invalid", "Tier spacing must be finite world units in 0..1");
+    const straightSpacing = hasStraightSpacing ? record.straightTierSpacingWorldUnits : 0;
+    if (typeof spacing !== "number" || !Number.isFinite(spacing) || spacing < 0 || spacing > 1 || typeof straightSpacing !== "number" || !Number.isFinite(straightSpacing) || straightSpacing < 0 || straightSpacing > 1) throw gameplayError("boxing_height_tuning_invalid", "Tier spacing must be finite world units in 0..1");
     const offsets = requireRecord(record.offsets, "boxing_height_tuning_invalid");
     const families = /** @type {const} */ (["straight", "hook", "uppercut", "guard", "knee"]);
     if (Reflect.ownKeys(offsets).length !== families.length || families.some((family) => !(family in offsets))) throw gameplayError("boxing_height_tuning_invalid", "Expected exactly five Boxing height offsets");
@@ -459,7 +461,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (typeof offset !== "number" || !Number.isFinite(offset) || offset < -4 || offset > 4 || !Number.isFinite(record.shoulderWorldY + offset)) throw gameplayError("boxing_height_tuning_invalid", "Boxing height offsets must be finite world units in -4..4");
       normalized[family] = Object.is(offset, -0) ? 0 : offset;
     }
-    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized), ...(hasSpacing ? { tierSpacingWorldUnits: Object.is(spacing, -0) ? 0 : spacing } : {}) });
+    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized), ...(hasSpacing ? { tierSpacingWorldUnits: Object.is(spacing, -0) ? 0 : spacing } : {}), ...(hasStraightSpacing ? { straightTierSpacingWorldUnits: Object.is(straightSpacing, -0) ? 0 : straightSpacing } : {}) });
   }
 
   /** @param {number} placement @param {"straight"|"hook"|"uppercut"|"guard"|"knee"} family @param {Readonly<{topRowReachWU:number,bottomRowReachWU:number}>} reach */

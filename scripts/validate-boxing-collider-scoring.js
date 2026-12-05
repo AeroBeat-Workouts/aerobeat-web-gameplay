@@ -182,6 +182,54 @@ for (const facing of [false, true]) {
   for (const tierSpacingWorldUnits of [0, 1]) atomic.setBoxingHeightTuning({ ...tuning, tierSpacingWorldUnits });
 }
 
+// Normal music-authored spacing affects STRAIGHTS ONLY. The global comparison
+// option still moves every family exactly as before when the new option is absent.
+{
+  const offsets = { straight: .1, hook: -.1, uppercut: .2, guard: -.2, knee: -.3 };
+  const tuning = { shoulderWorldY: .8, offsets, straightTierSpacingWorldUnits: .4 };
+  for (const family of Object.keys(offsets)) for (let cell = 0; cell < 12; cell++) {
+    const middle = .8 + offsets[family], row = Math.floor(cell / 4);
+    const expected = middle + (family === "straight" ? (1 - row) * .4 : 0);
+    assert.equal(boxingTargetHeightWorldY(cell, family, tuning), expected, `${family} straight-only row ${row}`);
+    assert.equal(boxingTargetHeightWorldY(cell, family, { shoulderWorldY: .8, offsets }), middle, "omitted shape is exactly legacy flat");
+    const both = { ...tuning, tierSpacingWorldUnits: .3 };
+    assert.equal(boxingTargetHeightWorldY(cell, family, both), middle + (1 - row) * (family === "straight" ? .4 : .3), "straight override leaves old global family behavior intact");
+    assert.equal(boxingTargetHeightWorldY(cell, family, { ...both, straightTierSpacingWorldUnits: 0 }), middle + (family === "straight" ? 0 : (1 - row) * .3), "explicit straight zero does not flatten other comparison families");
+  }
+  for (const cell of [undefined, null, NaN, -1, 12, 4.5, "0"]) assert.equal(boxingTargetHeightWorldY(cell, "straight", tuning), .9, "missing placement still middle");
+  for (let row = 0; row < 3; row++) for (const family of ["straight", "hook", "uppercut", "guard"]) {
+    const y = .8 + offsets[family] + (family === "straight" ? (1 - row) * .4 : 0);
+    const event = family === "guard"
+      ? beat(`straight-only-${family}-${row}`, 1000, "guard", { guardTarget: { leftCell: row * 4, rightCell: row * 4 + 2 } })
+      : beat(`straight-only-${family}-${row}`, 1000, `${family}_left`, { placement: row * 4 });
+    const original = JSON.stringify(event);
+    for (const delta of [0, -.45, .45, -.55, .55]) {
+      const game = ready([event], settings({ enforceAuthoredDirection: false, colliderScale: .1 }));
+      game.setBoxingHeightTuning(tuning);
+      send(game, 1000, [0, y + delta], [2, y + delta], [3, 2]);
+      assert.deepEqual(game.getJudgements().map(j => j.result), Math.abs(delta) < .5 ? ["hit"] : [], `normal ${family} row ${row} edge ${delta}`);
+    }
+    assert.equal(JSON.stringify(event), original, "no event/count/hand/family/ID/time rewrite");
+  }
+  const atomic = ready([beat("atomic-straight-only",1000,"straight_left",{placement:0})],settings({colliderScale:.1}));
+  const mutable = { ...tuning, offsets: { ...offsets } };
+  atomic.setBoxingHeightTuning(mutable);
+  for (const straightTierSpacingWorldUnits of [-.001,1.001,NaN,Infinity,-Infinity,undefined,null,"0.4",{}]) {
+    assert.throws(()=>atomic.setBoxingHeightTuning({...tuning,straightTierSpacingWorldUnits}),{code:"boxing_height_tuning_invalid"});
+  }
+  const accessor = { ...tuning };
+  Object.defineProperty(accessor,"straightTierSpacingWorldUnits",{enumerable:true,get(){throw Error("getter invoked");}});
+  assert.throws(()=>atomic.setBoxingHeightTuning(accessor),/accessors/);
+  const hidden = { shoulderWorldY:.8, offsets };
+  Object.defineProperty(hidden,"straightTierSpacingWorldUnits",{value:.4,enumerable:false});
+  assert.throws(()=>atomic.setBoxingHeightTuning(hidden));
+  assert.throws(()=>atomic.setBoxingHeightTuning({...tuning,extra:0}),{code:"boxing_height_tuning_invalid"});
+  mutable.straightTierSpacingWorldUnits=0; mutable.offsets.straight=3;
+  send(atomic,1000,[0,1.75],[3,0],[3,2]);
+  assert.deepEqual(atomic.getJudgements().map(j=>j.result),["hit"],"frozen copied straight tuning survives bad replacements/caller mutation");
+  for (const straightTierSpacingWorldUnits of [0,1]) atomic.setBoxingHeightTuning({...tuning,straightTierSpacingWorldUnits});
+}
+
 // Scored Play punches keep the independent ±base hit eligibility and
 // fully-out-of-view +1000ms miss deadline regardless of cylinder depth.
 {

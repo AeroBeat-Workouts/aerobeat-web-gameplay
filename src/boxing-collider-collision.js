@@ -149,12 +149,13 @@ export function boxingColliderTargetCenter(placement, reach) {
  * The caller supplies validated height tuning (as accepted by the coordinator).
  * @param {unknown} placement
  * @param {"straight"|"hook"|"uppercut"|"guard"|"knee"} family
- * @param {Readonly<{shoulderWorldY:number,offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>,tierSpacingWorldUnits?:number}>} tuning
+ * @param {Readonly<{shoulderWorldY:number,offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>,tierSpacingWorldUnits?:number,straightTierSpacingWorldUnits?:number}>} tuning
  * @returns {number}
  */
 export function boxingTargetHeightWorldY(placement, family, tuning) {
   const row = typeof placement === "number" && Number.isInteger(placement) && placement >= 0 && placement <= 11 ? Math.floor(placement / 4) : 1;
-  return tuning.shoulderWorldY + tuning.offsets[family] + (1 - row) * (tuning.tierSpacingWorldUnits ?? 0);
+  const spacing = (family === "straight" ? tuning.straightTierSpacingWorldUnits : undefined) ?? tuning.tierSpacingWorldUnits ?? 0;
+  return tuning.shoulderWorldY + tuning.offsets[family] + (1 - row) * spacing;
 }
 
 /**
