@@ -1,6 +1,6 @@
 # Opt-in lane-turns SDK
 
-Status: APPROVED / IN PROGRESS. Bead aerobeat-web-gameplay-74r. C4 approved the exact joint c3da71c contract11:49ET Dec5. Lead71 owns this NEW isolated worktree from97216575; old prototype/runtime sources stay read-only. Parent execution record: `/home/derrick/.dsh/projects/aerobeat/.mixed-angle-v4-assembly-71/.plans/2026-12-05-mixed-angle-lane-turns-v4.md`, assembly-vzbl.20.
+Status: COMPLETE — source, paired native consumer and actual public prototype verified. Original full-product and physical requirements remain separate. Bead aerobeat-web-gameplay-74r. C4 approved the exact joint c3da71c contract11:49ET Dec5. Lead71 owns this NEW isolated worktree from97216575; old prototype/runtime sources stay read-only. Parent execution record: `/home/derrick/.dsh/projects/aerobeat/.mixed-angle-v4-assembly-71/.plans/2026-12-05-mixed-angle-lane-turns-v4.md`, assembly-vzbl.20.
 
 ## Next passing check
 
@@ -12,7 +12,7 @@ Supplier6364 exclusively owns authoring/content/producer. Existing input seam is
 
 Commit/push only explicit owned paths to review/mixed-angle-v4-sdk. Leave closure to Lead71 after reviewed source checks plus actual consumer. Update this record with changed files, exact commands/results/commit and remaining gap. Do not touch assembly, old R2 sources/builds, audio/renderer or another owner's worktree.
 
-Current: SDK source ready for parent diff review and actual positive-package consumer. Main live acceptance belongs Lead71 session-71ffe928-8498-46be-9215-f39fd4eb9f07 and keys mixed-angle-native-package / mixed-angle-published-import; no duplicate matrix. Original six stay separate. Bead74r remains in_progress with Lead71 ownership; coder inspected it with explicit actor sdk-coder-71 and did not claim or close it again.
+Current: Lead71 reviewed the SDK diff and verified the actual paired consumer in native Flow and Boxing, then repeated both complete journeys on the published prototype. All agreed checks pass. Main live acceptance belongs Lead71 session-71ffe928-8498-46be-9215-f39fd4eb9f07 and keys mixed-angle-source-package / mixed-angle-native-package / mixed-angle-published-import; no duplicate matrix. Lead71 closes74r with its actual session actor. Original six and physical Quest comfort remain C4-owned and unproved by this bounded prototype.
 
 ## Source results — Dec5 12:05ET
 
@@ -25,4 +25,12 @@ Current: SDK source ready for parent diff review and actual positive-package con
 - PASS `npm run test:integration`: existing public audio/content/input source integration.
 - PASS `npm run check` and `git diff --check`.
 - Commands ran in this verified owning worktree. Missing local dependencies were resolved by an ignored node_modules symlink to the normal owning gameplay package's existing dependencies; no foreign source or dependency manifests changed.
-- Evidence level: SOURCE ONLY; screenshots N/A. No assembled positive-package, real VR/browser, published import or physical-device acceptance is claimed. Next: Lead71 reviews the small validator diff and composes this SDK with the paired producer/Assembly tuple, then imports the actual positive package through normal chooser/library/VR Start. Check literal signed30/60/90, per-cut warnings, same-frame projection, native judgements, baked preparation/grace, forward finish and seek/restart/cleanup. Parent retains feature closure until that actual consumer passes.
+- Source-check evidence level: SOURCE ONLY; screenshots N/A. No assembled positive-package, real VR/browser, published import or physical-device acceptance is claimed. Next: Lead71 reviews the small validator diff and composes this SDK with the paired producer/Assembly tuple, then imports the actual positive package through normal chooser/library/VR Start. Check literal signed30/60/90, per-cut warnings, same-frame projection, native judgements, baked preparation/grace, forward finish and seek/restart/cleanup. Parent retains feature closure until that actual consumer passes.
+
+## Actual consumer completion — Dec5 14:38ET
+
+The unchanged SDK370 product/tree above is consumed by frozen assembly3899/authoring562/content2d8/audio731/renderer29, compiled fingerprintfbee623b. Actual supplier package840b4b1423953dec0261706ae00c5c11615726d500ae6457293a9642bd42e075 (11650204B) passes10 source checks and all4 native bindings. No SDK runtime or scoring change was needed after this source checkpoint.
+
+Both local cases pass: Flow1131/20261205T185757Z-3702045,7224naturalframes/56fresh preparation hits/score20300; Boxing1134/20261205T190533Z-3710957,8885frames/7fresh canonical hooks/score700. Both actual PUBLIC cases also pass after the existing review-index button and user-local package chooser: Flow1145/20261205T192314Z-3717678,7463frames/score20300; Boxing1147/20261205T193007Z-3719692,8715frames/score700. Every case retains fourteen literal signed turns/GPU cues/cuts, seven actual-camera approach-free grace windows, native180/+1000 bounds, held calibration/audio, natural forward finish and full pause/seek/resume/Stop/exit/fresh restart. All cleanup proofs are empty; the Coordinator's shared claim remains retained.
+
+Producer7b corrected the chart's omitted1000ms incoming SKY prelude. Driver-only65 ordinary controller T-pose and726 two-line variable-shadowing repair resolved verification-input failures. No SDK/body/world/clock/score/calibration injection or native gate waiver. Public static proof9073950 confirms the same frozen consumer and no hosted song/chart/package/sidecar. Public level means served browser, not physical Quest. Quest users need the private package on the headset. Original six remain separate; agreed SDK verification stops here. Full results/screenshots/privacy and exact next owner are in the parent plan.
