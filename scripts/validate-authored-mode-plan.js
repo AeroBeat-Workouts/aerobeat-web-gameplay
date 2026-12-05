@@ -511,4 +511,109 @@ for (const count of [0, 12, 24]) for (const kind of ["authored", "detected"]) {
   game.reset(16005); assert.equal(heading(game).cursor, 0);
   game.destroy();
 }
-console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, cue durations, ninety compatibility and full-circle12/24/empty routes.");
+// Lane turns reuse the actual coordinator and Mixed fixtures, not a second player.
+// Six cuts contain each signed angle, with wraparound and independent warnings.
+function laneTurns(positions = [1, 3, 12, 11, 9, 12], firstCut = 3000) {
+  return { variant: "lane-turns", initialState: { clockPosition: 12, headingDegrees: 0 }, transitions: positions.map((clockPosition, i) => {
+    const cutTimeMs = firstCut + i * 4000;
+    const sourceCandidateKind = ["authored", "section", "drop"][i % 3];
+    return { id: `lane-turns:${sourceCandidateKind}:lane-${i}`, sourceCandidateId: `lane-${i}`, sourceCandidateKind, cueTimeMs: cutTimeMs - [100, 600, 1500, .5][i % 4], cutTimeMs, authoredBeat: i + 1, state: { clockPosition, headingDegrees: clockPosition % 12 * 30 } };
+  }) };
+}
+{
+  const source = laneTurns();
+  const original = JSON.stringify(source);
+  let previous = 0;
+  assert.deepEqual(source.transitions.map(t => {
+    const next = t.state.headingDegrees;
+    const delta = (next - previous + 540) % 360 - 180;
+    previous = next; return delta;
+  }), [30, 60, -90, -30, -60, 90]);
+  const game = configured();
+  for (const route of [source, laneTurns([]), laneTurns([3, 6, 9, 12]), laneTurns([9, 6, 3, 12]), laneTurns([11, 1, 12])]) {
+    game.configureAuthoredHeadingPlan(route);
+    assert.equal(heading(game).variant, "lane-turns");
+    for (const [i, cut] of route.transitions.entries()) {
+      game.seekTo(cut.cutTimeMs - .001); assert.equal(heading(game).cursor, i);
+      assert.equal(heading(game).nextTransition.cueTimeMs, cut.cueTimeMs);
+      game.seekTo(cut.cutTimeMs); assert.equal(heading(game).cursor, i + 1);
+      assert.deepEqual(heading(game).currentState, cut.state);
+      assert.equal(heading(game).segmentStartMs, cut.cutTimeMs);
+    }
+    assert.equal(heading(game).nextTransition, null);
+    assert.equal(heading(game).currentState.clockPosition, 12);
+    game.seekTo(0); assert.equal(heading(game).cursor, 0);
+  }
+  assert.equal(JSON.stringify(source), original);
+  game.destroy();
+}
+{
+  const game = configured();
+  const valid = laneTurns();
+  game.configureAuthoredHeadingPlan(valid);
+  const before = game.getSnapshot();
+  const changed = fields => ({ ...valid, transitions: valid.transitions.map((t, i) => i === 0 ? { ...t, ...fields } : t) });
+  for (const bad of [
+    laneTurns([12]), laneTurns([4, 12]), laneTurns([1]), // zero /120 /not forward
+    { ...valid, initialState: { clockPosition: 1, headingDegrees: 30 } },
+    changed({ state: { clockPosition: 1, headingDegrees: 60 } }),
+    changed({ state: { clockPosition: "1", headingDegrees: 30 } }),
+    changed({ state: { clockPosition: 1, headingDegrees: "30" } }),
+    changed({ state: { clockPosition: 13, headingDegrees: 390 } }),
+    changed({ state: { clockPosition: 1, headingDegrees: 30, angle: 30 } }),
+    ...[600, 0, undefined].map(cueDurationMs => ({ ...valid, cueDurationMs })),
+    { ...valid, schemaVersion: 4 }, { ...valid, graceMs: 1500 },
+    changed({ angle: 30 }), changed({ graceMs: 1500 }),
+    changed({ cueTimeMs: 3000 }), changed({ cueTimeMs: 3001 }),
+    changed({ id: "ninety:authored:lane-0" }),
+    changed({ sourceCandidateKind: "unknown", id: "lane-turns:unknown:lane-0" }),
+    { ...valid, transitions: valid.transitions.map((t, i) => i === 1 ? { ...t, cutTimeMs: 3000 } : t) },
+    { ...valid, transitions: valid.transitions.map((t, i) => i === 1 ? { ...t, authoredBeat: 1 } : t) },
+    { ...valid, transitions: [valid.transitions[0], valid.transitions[0]] }
+  ]) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(bad), { code: "authored_heading_plan_invalid" });
+    assert.equal(game.getSnapshot(), before, "lane rejection is transactional");
+  }
+  // Native inclusive early180/late1000 still applies to selected charts only.
+  for (const cut of [820, 1000, 2000, 4820, 5000, 6000]) {
+    assert.throws(() => game.configureAuthoredHeadingPlan(laneTurns(undefined, cut)), { code: "authored_heading_cut_unsafe" });
+    assert.equal(game.getSnapshot(), before);
+  }
+  game.configureAuthoredHeadingPlan(laneTurns(undefined, 2000.001));
+  game.configureContent(flowConfiguration);
+  assert.throws(() => game.configureAuthoredHeadingPlan(laneTurns(undefined, 5000)), { code: "authored_heading_cut_unsafe" });
+  game.destroy();
+}
+{
+  const game = ready(laneTurns());
+  play(game, 4, 2996);
+  const before = game.getSnapshot();
+  assert.throws(() => send(game, 3000, "flow"), { code: "equipment_poses_invalid" });
+  assert.equal(game.getSnapshot(), before);
+  const earned = JSON.stringify(game.getJudgements());
+  send(game, 3000);
+  assert.equal(heading(game).cursor, 1);
+  assert.equal(JSON.stringify(game.getJudgements()), earned);
+  assert.equal(game.getSnapshot().saberWristHistory.left_wrist, null);
+  assert.throws(() => game.configureAuthoredHeadingPlan(laneTurns()), { code: "authored_heading_plan_locked" });
+  send(game, 16000);
+  assert.equal(heading(game).cursor, 4);
+  assert.deepEqual(rows(game), [["flow-first", "hit"], ["boxing-middle", "miss"], ["flow-last", "miss"]]);
+  assert.equal(game.getSnapshot().session.calibrationId, "cal-1");
+  game.pause(16001);
+  game.advance({ timestampMs: 16002, clock: clock(23000, false) });
+  assert.equal(heading(game).cursor, 4);
+  assert.throws(() => game.configureAuthoredHeadingPlan(laneTurns()), { code: "authored_heading_plan_locked" });
+  game.seekTo(23000); assert.equal(heading(game).cursor, 6); assert.deepEqual(rows(game), []);
+  game.seekTo(6999); assert.equal(heading(game).cursor, 1);
+  game.synchronizePausedClock({ timestampMs: 16003, clock: clock(11000, false) });
+  assert.equal(heading(game).cursor, 3);
+  game.requestStart(16004, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" });
+  assert.equal(heading(game).cursor, 0);
+  game.reset(16005); assert.equal(heading(game).cursor, 0);
+  game.configureAuthoredModePlan(configuration()); assert.equal(heading(game), null);
+  game.configureAuthoredHeadingPlan(laneTurns());
+  game.configureContent(flowConfiguration); assert.equal(heading(game), null);
+  game.destroy();
+}
+console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, cue durations, legacy ninety/full-circle routes and lane-turns signed30/60/90 with variable warnings.");

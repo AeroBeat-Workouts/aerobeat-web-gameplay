@@ -387,19 +387,27 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (state !== "idle" && state !== "calibrating" && state !== "completed") throw gameplayError("authored_heading_plan_locked", "Authored heading plans are configured between runs");
     const code = "authored_heading_plan_invalid";
     const plan = requireRecord(value, code, 1500000);
-    requireDataRecordFields(plan, code, ["variant", "initialState", "transitions", "cueDurationMs"]);
-    if ((plan.variant !== "ninety" && plan.variant !== "full-circle") || !Array.isArray(plan.transitions) || plan.transitions.length > 4096) throw gameplayError(code, "Expected a closed ninety or full-circle plan");
+    const laneTurns = plan.variant === "lane-turns";
+    requireDataRecordFields(plan, code, laneTurns ? ["variant", "initialState", "transitions"] : ["variant", "initialState", "transitions", "cueDurationMs"]);
+    if ((!laneTurns && plan.variant !== "ninety" && plan.variant !== "full-circle") || !Array.isArray(plan.transitions) || plan.transitions.length > 4096) throw gameplayError(code, "Expected a closed ninety or full-circle plan");
     const fullCircle = plan.variant === "full-circle";
     const cueDurationMs = Object.hasOwn(plan, "cueDurationMs") ? requireNonNegativeNumber(plan.cueDurationMs, code) : null;
     if (cueDurationMs === 0) throw gameplayError(code, "Cue duration must be positive");
-    const authoredRoute = !fullCircle && plan.transitions.length > 0 && plan.transitions.every(transition => transition?.sourceCandidateKind === "authored");
-    if (fullCircle ? plan.transitions.length % 12 !== 0 : !authoredRoute && plan.transitions.length % 4 !== 0) throw gameplayError(code, "Expected complete full-circle rotations or a complete detected ninety excursion");
+    const authoredRoute = !laneTurns && !fullCircle && plan.transitions.length > 0 && plan.transitions.every(transition => transition?.sourceCandidateKind === "authored");
+    if (!laneTurns && (fullCircle ? plan.transitions.length % 12 !== 0 : !authoredRoute && plan.transitions.length % 4 !== 0)) throw gameplayError(code, "Expected complete full-circle rotations or a complete detected ninety excursion");
     const offsets = [0, 1, 2, 1, 0, -1, -2, -1];
     let previousPosition = 0;
     /** @param {unknown} value @param {number} index */
     function validateHeadingState(value, index) {
       const heading = requireDataRecordFields(value, code, ["clockPosition", "headingDegrees"]);
-      if (authoredRoute) {
+      if (laneTurns) {
+        const clock = heading.clockPosition;
+        if (!Number.isInteger(clock) || Number(clock) < 1 || Number(clock) > 12) throw gameplayError(code, "Expected a numeric clock from1 through12");
+        const position = Number(clock) % 12;
+        const delta = ((position - previousPosition + 18) % 12 - 6) * 30;
+        if (heading.headingDegrees !== position * 30 || (index === 0 ? position !== 0 : ![30, 60, 90].includes(Math.abs(delta))) || (index === plan.transitions.length && position !== 0)) throw gameplayError(code, "Expected coherent shortest signed thirty, sixty or ninety-degree turns starting and ending forward12");
+        previousPosition = position;
+      } else if (authoredRoute) {
         if (![10, 11, 12, 1, 2].includes(heading.clockPosition)) throw gameplayError(code, "Expected a numeric authored clock within10 through2");
         const position = heading.clockPosition === 12 ? 0 : Number(heading.clockPosition);
         const distance = Math.abs(position - previousPosition);
@@ -422,7 +430,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       const cue = requireNonNegativeNumber(transition.cueTimeMs, code);
       const cut = requireNonNegativeNumber(transition.cutTimeMs, code);
       const beat = requireNonNegativeNumber(transition.authoredBeat, code);
-      if (typeof id !== "string" || id.length > 280 || id !== `${plan.variant}:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
+      if (typeof id !== "string" || id.length > 280 || id !== `${plan.variant}:${transition.sourceCandidateKind}:${candidate}` || ids.has(id) || cut <= previousCut || cue > cut || (laneTurns && cue >= cut) || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || cut > 86400000 || beat <= previousBeat || beat > Number.MAX_SAFE_INTEGER || !["section", "drop", "authored"].includes(String(transition.sourceCandidateKind))) throw gameplayError(code, "Expected unique chronological planner cuts");
       validateHeadingState(transition.state, index + 1);
       ids.add(id); cuts.push(cut); previousCut = cut; previousBeat = beat;
     }
