@@ -182,6 +182,93 @@ for (const facing of [false, true]) {
   for (const tierSpacingWorldUnits of [0, 1]) atomic.setBoxingHeightTuning({ ...tuning, tierSpacingWorldUnits });
 }
 
+// Independent top/bottom reach uses the contracts oracle, not the height helper,
+// to place real measured contacts. Knee remains a helper family; retired leg
+// events stay rejected and the timed hand sequence has its own coordinator gate.
+{
+  const offsets = { straight: .1, hook: -.1, uppercut: .12, guard: -.2, knee: -.3 };
+  for (const rowReach of [
+    { topRowReachWU: .13, bottomRowReachWU: .71 },
+    { topRowReachWU: 0, bottomRowReachWU: 1 },
+    { topRowReachWU: 1, bottomRowReachWU: 0 },
+    { topRowReachWU: 0, bottomRowReachWU: 0 },
+    { topRowReachWU: 1, bottomRowReachWU: 1 },
+    { topRowReachWU: .4, bottomRowReachWU: .4 }
+  ]) {
+    const tuning = { shoulderWorldY: .8, offsets, rowReach };
+    for (const family of Object.keys(offsets)) {
+      const middle = .8 + offsets[family];
+      for (let row = 0; row < 3; row++) {
+        const delta = boxingColliderRowY(row, rowReach).worldY - 1;
+        const y = middle + delta;
+        for (let column = 0; column < 4; column++) {
+          assert.equal(boxingTargetHeightWorldY(row * 4 + column, family, tuning), y);
+        }
+        if (family === "knee") continue;
+        const event = family === "guard"
+          ? beat(`pair-${family}-${row}`, 1000, "guard", { guardTarget: { leftCell: row * 4, rightCell: row * 4 + 2 } })
+          : beat(`pair-${family}-${row}`, 1000, `${family}_left`, { placement: row * 4 });
+        const eventBefore = JSON.stringify(event);
+        const game = ready([event], settings({ enforceAuthoredDirection: false, colliderScale: .1 }));
+        const before = game.getSnapshot();
+        game.setBoxingHeightTuning(tuning);
+        assert.deepEqual(game.getSnapshot(), before, "binding does not change calibration/lifecycle/event snapshot");
+        const sample = send(game, 1000, [0, y], [2, y], [3, 2]);
+        assert.deepEqual(judgementsAt(game), [[event.eventId, "hit", []]], `${family} row ${row} contracts-derived contact`);
+        assert.equal(sample.calibrationId, "cal-1");
+        assert.equal(JSON.stringify(event), eventBefore);
+        const scored = JSON.stringify([game.getJudgements(), game.getScorePartitions()]);
+        game.setBoxingHeightTuning({ ...tuning, rowReach: { topRowReachWU: .8, bottomRowReachWU: .8 } });
+        assert.equal(JSON.stringify([game.getJudgements(), game.getScorePartitions()]), scored, "pair updates preserve judgement and score identities");
+        if (delta !== 0) {
+          // This point touches the flattened target but is beyond the true
+          // target's half-height plus the small glove radius, even at .13.
+          const wrongY = middle - Math.sign(delta) * .45;
+          const wrong = ready([event], settings({ enforceAuthoredDirection: false, colliderScale: .1 }));
+          wrong.setBoxingHeightTuning(tuning);
+          send(wrong, 1000, [0, wrongY], [2, wrongY], [3, 2]);
+          assert.deepEqual(wrong.getJudgements(), [], "flattened/wrong-row contact cannot hit");
+          send(wrong, 2500, [0, wrongY], [2, wrongY], [3, 2]);
+          assert.equal(wrong.getJudgements()[0].result, "miss");
+        }
+        const untuned = ready([event], settings({ ...rowReach, enforceAuthoredDirection: false, colliderScale: .1 }));
+        const oldY = boxingColliderRowY(row, rowReach).worldY;
+        send(untuned, 1000, [0, oldY], [2, oldY], [3, 2]);
+        assert.equal(untuned.getJudgements()[0].result, "hit", "no tuning retains original reach mapping");
+      }
+      for (const placement of [undefined, null, NaN, Infinity, -1, 12, 4.5, "0", {}]) {
+        assert.equal(boxingTargetHeightWorldY(placement, family, tuning), middle, "pair invalid placement retains middle fallback");
+      }
+    }
+  }
+  const caller = { shoulderWorldY: .8, offsets: { ...offsets }, rowReach: { topRowReachWU: .13, bottomRowReachWU: .71 } };
+  const atomic = ready([beat("atomic-pair", 1000, "straight_left", { placement: 8 })], settings({ colliderScale: .1 }));
+  const callerBefore = JSON.stringify(caller);
+  atomic.setBoxingHeightTuning(caller);
+  assert.equal(JSON.stringify(caller), callerBefore, "setter does not mutate caller");
+  assert.equal(Object.isFrozen(caller.rowReach), false, "setter does not freeze caller references");
+  caller.rowReach.bottomRowReachWU = 0;
+  caller.offsets.straight = 3;
+  caller.shoulderWorldY = 2;
+  for (const rowReach of [undefined, null, {}, { topRowReachWU: .13 }, { topRowReachWU: .13, bottomRowReachWU: .71, extra: 0 }, ...[-.001, 1.001, NaN, Infinity, "0.2"].flatMap(value => [{ topRowReachWU: value, bottomRowReachWU: .71 }, { topRowReachWU: .13, bottomRowReachWU: value }])]) {
+    assert.throws(() => atomic.setBoxingHeightTuning({ shoulderWorldY: .8, offsets, rowReach }), { code: "boxing_height_tuning_invalid" });
+  }
+  assert.throws(() => atomic.setBoxingHeightTuning({ shoulderWorldY: .8, offsets, tierSpacingWorldUnits: 0, rowReach: { topRowReachWU: .13, bottomRowReachWU: .71 } }), { code: "boxing_height_tuning_invalid" });
+  assert.throws(() => boxingTargetHeightWorldY(0, "straight", { shoulderWorldY: .8, offsets, tierSpacingWorldUnits: 0, rowReach: { topRowReachWU: .13, bottomRowReachWU: .71 } }), /cannot combine/);
+  let getters = 0;
+  for (const key of ["rowReach", "topRowReachWU", "bottomRowReachWU"]) {
+    const value = { shoulderWorldY: .8, offsets, rowReach: { topRowReachWU: .13, bottomRowReachWU: .71 } };
+    Object.defineProperty(key === "rowReach" ? value : value.rowReach, key, { enumerable: true, get() { getters++; return .2; } });
+    assert.throws(() => atomic.setBoxingHeightTuning(value), /accessors/);
+  }
+  const hidden = { topRowReachWU: .13, bottomRowReachWU: .71 };
+  Object.defineProperty(hidden, "topRowReachWU", { enumerable: false });
+  assert.throws(() => atomic.setBoxingHeightTuning({ shoulderWorldY: .8, offsets, rowReach: hidden }));
+  assert.equal(getters, 0, "invalid binding never executes caller accessors");
+  send(atomic, 1000, [0, .8 + offsets.straight + (boxingColliderRowY(2, { topRowReachWU: .13, bottomRowReachWU: .71 }).worldY - 1)], [3, 2], [3, 2]);
+  assert.equal(atomic.getJudgements()[0].result, "hit", "invalid updates and caller mutations preserve prior pair atomically");
+}
+
 // Scored Play punches keep the independent ±base hit eligibility and
 // fully-out-of-view +1000ms miss deadline regardless of cylinder depth.
 {

@@ -2,6 +2,7 @@
 
 import {
   bodyGridDirections,
+  boxingColliderRowY,
   conversionRecipeIds,
   isContentHash,
   isGameplayEvidenceSnapshot,
@@ -121,7 +122,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let boxingColliderSettings = /** @type {DataRecord} */ (defaultBoxingColliderSettings);
   let kneeColliderSettings = /** @type {DataRecord} */ (defaultKneeColliderSettings);
   /** Live presentation-aligned Boxer heights, separate from run-locked settings and authored events. */
-  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number}> | null} */ (null);
+  let boxingHeightTuning = /** @type {Readonly<{shoulderWorldY:number, offsets:Readonly<Record<"straight"|"hook"|"uppercut"|"guard"|"knee",number>>, tierSpacingWorldUnits?:number, rowReach?:Readonly<{topRowReachWU:number,bottomRowReachWU:number}>}> | null} */ (null);
   /** Private per-event reducer state; canonical event identity still owns scoring. */
   const kneeHandSequences = /** @type {Map<string,{event:DataRecord,config:ReturnType<typeof createKneeHandSequenceConfig>,state:ReturnType<typeof createKneeHandSequenceState>}>} */ (new Map());
   let events = /** @type {readonly DataRecord[]} */ (Object.freeze([]));
@@ -539,7 +540,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function setBoxingHeightTuning(value) {
     const record = requireRecord(value, "boxing_height_tuning_invalid");
     const hasSpacing = Object.hasOwn(record, "tierSpacingWorldUnits");
-    if (Reflect.ownKeys(record).length !== (hasSpacing ? 3 : 2) || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY, offsets and optional tierSpacingWorldUnits only");
+    const hasReach = Object.hasOwn(record, "rowReach");
+    if ((hasSpacing && hasReach) || Reflect.ownKeys(record).length !== (hasSpacing || hasReach ? 3 : 2) || !("shoulderWorldY" in record) || !("offsets" in record)) throw gameplayError("boxing_height_tuning_invalid", "Expected shoulderWorldY, offsets and optional tierSpacingWorldUnits or rowReach only");
+    let rowReach;
+    if (hasReach) {
+      const reach = requireRecord(record.rowReach, "boxing_height_tuning_invalid");
+      try {
+        // The existing contracts mapper validates the exact pair and its bounds.
+        boxingColliderRowY(1, /** @type {{topRowReachWU:number,bottomRowReachWU:number}} */ (reach));
+      } catch {
+        throw gameplayError("boxing_height_tuning_invalid", "Invalid Boxing row reach pair");
+      }
+      rowReach = Object.freeze({ topRowReachWU: /** @type {number} */ (reach.topRowReachWU), bottomRowReachWU: /** @type {number} */ (reach.bottomRowReachWU) });
+    }
     const spacing = hasSpacing ? record.tierSpacingWorldUnits : 0;
     if (typeof spacing !== "number" || !Number.isFinite(spacing) || spacing < 0 || spacing > 1) throw gameplayError("boxing_height_tuning_invalid", "Tier spacing must be finite world units in 0..1");
     const offsets = requireRecord(record.offsets, "boxing_height_tuning_invalid");
@@ -553,7 +566,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (typeof offset !== "number" || !Number.isFinite(offset) || offset < -4 || offset > 4 || !Number.isFinite(record.shoulderWorldY + offset)) throw gameplayError("boxing_height_tuning_invalid", "Boxing height offsets must be finite world units in -4..4");
       normalized[family] = Object.is(offset, -0) ? 0 : offset;
     }
-    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized), ...(hasSpacing ? { tierSpacingWorldUnits: Object.is(spacing, -0) ? 0 : spacing } : {}) });
+    boxingHeightTuning = Object.freeze({ shoulderWorldY: record.shoulderWorldY, offsets: Object.freeze(normalized), ...(hasSpacing ? { tierSpacingWorldUnits: Object.is(spacing, -0) ? 0 : spacing } : {}), ...(rowReach === undefined ? {} : { rowReach }) });
   }
 
   /** @param {number} placement @param {"straight"|"hook"|"uppercut"|"guard"|"knee"} family @param {Readonly<{topRowReachWU:number,bottomRowReachWU:number}>} reach */
