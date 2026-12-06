@@ -1,5 +1,13 @@
 # SDK binding for asymmetric Boxing row heights
 
+**Status: SDK supplier COMPLETE, December6 02:07ET.** Product commit `d8b8600aff2ed1c24d9b689864345280c16374ea`, tree `7c6b22d0c363fa3dfbab35e75e18768fa4568688`, pushed and remote-verified on `review/asymmetric-boxing-row-sdk`. The shared helper, setter and actual judge now retain independent top/bottom row reach; legacy behavior is preserved. Only four owned product/doc paths changed (+112/−6).
+
+Coder4392 completed all agreed checks with exit0: focused Boxing scoring, knee57/57, full unit chain, public integration, all four check subtasks and diff check. Parent inspected both production changes and the actual coordinator regression, independently reran the Boxing scoring script and direct contracts oracle/setter probe. Original RED [.92,.92,.92]/setter rejection is GREEN [1.05,.92,.21]/setter acceptance for the approved asymmetric case. No new issue found; no extra audit or follow-up framework was added. No build, browser, device, installation or cloud action occurred in this supplier slice.
+
+Exact product/API and test results handed to Integration467 in message `89b41828-8a51-4647-a2a5-d4d300f48845`; earlier API6df44e2a let d008 wire concurrently. NEXT EXECUTABLE OWNER ACTION: Integration/d008 normal supplier intake, existing native height-consistency test, then affected built journey. Existing broader parent Bead `aerobeat-web-assembly-zffk.3.69.14.6` remains open with its owning team for genuine Boxing song/guard/height acceptance. This supplier does not close that parent or claim physical acceptance. No additional follow-up Bead is needed.
+
+The historical approved decision, diagnostic and scope below record why this small change was made. The completed supplier plan is archived; no SDK implementation remains open.
+
 ## Approved decision and next check
 
 C4 assigned the SDK supplier for normal0.1.4 `.69.14.6` at01:47ET on December6. Lead71 owns only web-gameplay and reports to pico/session-43415b9f-d800-4133-977e-393b093a76a8. Integration467 and its d008 worker own native rendering, aftermath, effective run setup, supplier intake and actual builds. SDK bug: `aerobeat-web-gameplay-k9h`, claimed by session71. Root parent plan: assembly-menu-integration/.plans/2026-12-05-common-ui-kit-014.md.
@@ -33,9 +41,9 @@ Only SDK helper, setter/judge state types, existing scoring regression and READM
 ## Tasks and checks
 
 1. COMPLETE: recover current pin, read API/policy and Root RED test, reproduce scalar-only failure, claim k9h, isolate and checkpoint this diagnosis before code.
-2. IN PROGRESS: one bounded coder adds the pair binding/helper/setter plus focused actual coordinator regression and README.
-3. PENDING: parent review, focused Boxing scoring plus normal knee57 and full existing unit/integration/check; commit/push explicit SDK paths on a review branch. Stop once agreed checks pass.
-4. PENDING: give public shape and exact successor pin/path/checks to Integration/d008, report C4, close k9h and archive supplier record. Root owns normal intake and its asymmetric native policy/render/aftermath tests plus affected built journey.
+2. COMPLETE: bounded coder4392c945-e84c-4cca-9d20-8e4f59db739a launched01:57ET and was verified RUNNING in native list_agents; completed d8b8600 with only two SDK production files, existing Boxing scoring regression and README. No worker/background job remains. Parent owns this plan and final records. d008 remains the native consumer owner.
+3. COMPLETE: parent source review and independent focused Boxing scoring/contracts oracle PASS; coder knee57 and full existing unit/integration/check/diffcheck PASS. Four explicit paths committed/pushed; exact product remote verified. Agreed verification stopped after pass.
+4. COMPLETE: exact public shape and successor source pin/path/checks sent Integration/d008. SDK k9h closes with source-only scope and this record archives. Final C4 handoff names the remaining Integration-owned intake/native/built checks. Root owns its broader parent Bead and actual product acceptance; no Root source was modified here.
 
 ## Validation ownership
 
