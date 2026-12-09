@@ -43,6 +43,34 @@ function send(c, song, y = 2, options = {}) {
 function hold(c) { for (const t of [100, 200, 300, 400, 500]) send(c, t); }
 function descend(c, options = {}) { for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5], [1000, 0]]) send(c, t, y, options); }
 const results = c => c.getJudgements().map(j => [j.eventId, j.result]);
+function assertFutureRow(c, hands = ["left", "right"]) {
+  const rows = c.getSnapshot().kneeHandSequences;
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].phases, phases);
+  assert.equal(rows[0].view.active, false, "metadata must not open native acquisition");
+  assert.equal(rows[0].view.cuePhase, "inactive");
+  assert.deepEqual(Object.keys(rows[0].view.hands).sort(), [...hands].sort());
+  for (const hand of hands) assert.equal(rows[0].view.hands[hand].actualPosition, null, "no invented arm frame");
+}
+
+test("real future native rows expose exact frozen authored timing before preparation in Flow and Boxing", () => {
+  for (const mode of ["flow", "boxing"]) for (const hands of [["left", "right"], ["left"], ["right"]]) {
+    const e = action(hands), c = createAeroGameplaySessionCoordinator();
+    const config = configuration([e]);
+    config.selectedVariant = { ...config.selectedVariant, mode, rulesetId: mode === "flow" ? "flow_colliders_v1" : "boxing_collider_v1" };
+    c.configureContent(config);
+    assertFutureRow(c, hands);
+    const row = c.getSnapshot().kneeHandSequences[0];
+    const native = createKneeHandSequenceConfig({ ...e.kneeHandSequence, hands, phases: e.phases });
+    assert.deepEqual(row.trails, native.trails);
+    assert.deepEqual(row.view, getKneeHandSequenceView(native, createKneeHandSequenceState(), 0));
+    assert.ok(Object.isFrozen(row.phases));
+    assert.deepEqual(Object.keys(row.phases).sort(), Object.keys(phases).sort());
+    assert.deepEqual(c.getJudgements(), []);
+    assertFutureRow(c, hands);
+    c.destroy(); assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+  }
+});
 
 // Combined SDK boundary: retain the canonical knee fixture and its normal score
 // route while the audio clock selects immutable Flow/Boxing segments.
@@ -124,7 +152,7 @@ test("Mixed selects and scores typed knee state with the incoming global chosen 
     assert.equal(c.getSnapshot(), before, "outgoing dual Flow equipment cannot commit incoming chosen-hand Boxing");
     send(c, 50, 2, { onlyHand: hand });
     assert.equal(c.getSnapshot().selectedVariant.mode, "boxing");
-    assert.deepEqual(c.getSnapshot().kneeHandSequences, [], "preparation is not started by the cut");
+    assertFutureRow(c, [hand]); // Early presentation, still no preparation/input activation.
     for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) send(c, t, t <= 600 ? 2 : 2 - (t - 600) / 200, { onlyHand: hand });
     assert.deepEqual(results(c), [["planner-stable-drop-left", "hit"]]);
     assert.equal(c.getScorePartitions()[0].equipmentConfigIdentity.value, equipmentIdentity.value);
@@ -290,7 +318,7 @@ test("global chosen-hand profile scores ordinary events outside reservation and 
     const c = ready([before, action([hand]), ordinary], true, [`one_handed_${hand}`]);
     for (const t of [40, 50]) send(c, t, 1, { onlyHand: hand });
     assert.deepEqual(results(c), [["before-reservation", "hit"]], "global policy works before any metadata reservation");
-    assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+    assertFutureRow(c, [hand]);
     for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
       const sample = send(c, t, t <= 600 ? 2 : 2 - (t - 600) / 200, { onlyHand: hand });
       assert.deepEqual(sample.anchors.filter(a => a.anchor.endsWith("_wrist")).map(a => a.anchor), [`${hand}_wrist`]);
@@ -443,7 +471,7 @@ function descendAfter(c, kind) { for (const [t, y] of [[700, 1.5], [800, 1], [90
 test("new run, explicit seek, reconfigure and destroy do not leak helper state or scores", () => {
   const c = ready(); hold(c); descend(c);
   c.seekTo(0); assert.equal(c.getJudgements().length, 0);
-  assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+  assertFutureRow(c); // Reset native state, still available for its normal approach.
   assert.equal(c.getSnapshot().session.state, "playing");
   // Wall time remains monotonic while a fresh song timeline begins.
   for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
@@ -468,7 +496,7 @@ test("explicit new run clears score/state; pause before preparation does not can
   const c = ready(); hold(c); descend(c);
   const started = c.requestStart(1100, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" });
   assert.equal(started.accepted, true); assert.equal(c.getJudgements().length, 0);
-  assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+  assertFutureRow(c);
   const future = ready(); future.pause(20); assert.equal(future.resume(21).accepted, true);
   for (const t of [22, 23, 24]) future.advance({ timestampMs: t, clock: clock(0, false) });
   hold(future); descend(future); assert.equal(future.getScorePartitions()[0].hits, 1);
