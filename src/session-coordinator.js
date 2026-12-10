@@ -524,24 +524,16 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
             judgeLiveEvents();
           }
           if (sessionPurpose === "play") judgeShadowEvents();
-          /* L-F7 (0.0.61, 2dh7): completion counts each completed EVENT exactly
-             once — the UNION of completion signals, not the sum. Boxing
-             collider obstacle checkpoints (squat/weave) get BOTH a judgement
-             (finalizeBoxingColliderEvents miss path) AND an obstacle outcome
-             (evaluateBoxingObstacles); the old sum counted each twice, so a
-             chart with enough obstacles crossed the threshold mid-song and
-             completed early, dropping the not-yet-finalized obstacle outcomes.
-             Flow semantics are byte-identical: flow obstacles appear in only
-             one signal each (obstacleOutcomes for classic, hazardOutcomes
-             "wall" for colliders — never counted), bombs only in
-             hazardOutcomes "bomb", notes only in judgedIds, so union == sum
-             there. Suppressed flow obstacles (no_obstacles / obstacle_visual_only)
-             still add flat, since no signal can ever cover them. */
+          // Count each completed event once, regardless of its outcome channel:
+          // notes in judgedIds, Boxing/classic Flow obstacles in obstacleOutcomes,
+          // and Flow collider bombs/walls in hazardOutcomes. A Boxing obstacle
+          // needs no synthetic note judgement to finish. Track end remains the
+          // completion authority; resolved events alone cannot end a song.
           const completedEventIds = new Set(judgedIds);
           for (const eventId of visualTestExcludedEventIds) completedEventIds.add(eventId);
           for (const outcome of obstacleOutcomes) completedEventIds.add(String(outcome.eventId));
-           if (!obstaclesEnabled) for (const event of events) if (event.type === "squat" || event.type === "weave_left" || event.type === "weave_right") completedEventIds.add(String(event.eventId));
-          for (const outcome of hazardOutcomes) if (outcome.kind === "bomb") completedEventIds.add(String(outcome.eventId));
+          if (!obstaclesEnabled) for (const event of events) if (event.type === "squat" || event.type === "weave_left" || event.type === "weave_right") completedEventIds.add(String(event.eventId));
+          for (const outcome of hazardOutcomes) completedEventIds.add(String(outcome.eventId));
           if (events.length > 0 && completedEventIds.size + suppressedObstacleCount() >= events.length && clock.ended) {
             state = "completed";
             pauseReason = null;
@@ -2002,7 +1994,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (judgedIds.has(eventId)) continue;
       const settings = boxingColliderSettingsForEvent(event);
       const action = expectedAction(event);
-      if (!obstaclesEnabled && (action === "squat" || action === "weave_left" || action === "weave_right")) continue;
+      // Squat/weave intervals finalize through evaluateBoxingObstacles, not
+      // the note judge. A clean dodge must never become an expired-note Miss.
+      if (action === "squat" || action === "weave_left" || action === "weave_right") continue;
       const center = Number(event.centerTimestampMs); const windowMs = variant.rulesetId === BOXING_KNEE_RULESET && isKneeAction(action) ? Number(event.timingWindowMs) : Number(settings.timingWindowMs);
       const late = PUNCH_ACTIONS.includes(action) || (variant.rulesetId === BOXING_KNEE_RULESET && isKneeAction(action)) ? effectivePlayNoteAfterWindowMs(center, windowMs) : colliderBackFaceTimestampMs(center, windowMs);
       if (action === "guard" && typeof event.checkpoint?.timingWindowMs === "number" && Number(event.checkpoint.timingWindowMs) > 0) {
