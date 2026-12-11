@@ -42,11 +42,11 @@ const input = (measured, latest, overrides = {}) => ({ sourceIdentity: overrides
 const config = (events, boxingColliderSettings) => ({ packageId: "package", selectedVariant: variant(), resolvedEvents: events, profileIdentity: { schema: "aerobeat/prototype_tuning_identity", version: 1, profileId: "profile", profileVersion: "1", contentHash: HASH, class: "between_run_ruleset", regenerationRequired: false }, ...(boxingColliderSettings ? { boxingColliderSettings } : {}) });
 const clock = (ms, playing) => ({ contextTimeSeconds: ms / 1000, positionSeconds: ms / 1000, playing });
 let runSeq = 0;
-function ready(events, boxingColliderSettings) {
+function ready(events, boxingColliderSettings, startRequest) {
   const c = createAeroGameplaySessionCoordinator({ sessionId: `boxing-collider-${++runSeq}`, countdownStepMs: 1 });
   c.configureContent(config(events, boxingColliderSettings));
   c.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) });
-  assert.equal(c.requestStart(0).accepted, true);
+  assert.equal(c.requestStart(0, startRequest).accepted, true);
   c.advance({ timestampMs: 1, clock: clock(0, false) });
   c.advance({ timestampMs: 2, clock: clock(0, false) });
   c.advance({ timestampMs: 3, clock: clock(0, false) });
@@ -61,6 +61,33 @@ function send(c, songMs, left, right, nose, frameId, options = {}) {
   return sample;
 }
 const judgementsAt = (c) => c.getJudgements().map((j) => [j.eventId, j.result, [...j.diagnostics]]);
+
+// Native XR uppercuts retain BOTH temporal tiers. Each run starts with a
+// measured hand outside the target; the late run has no pre-center pose history
+// that could secretly supply an earlier qualified contact. No injected tiers.
+for (const [label, fromMs, toMs, tier, points] of [
+  ["early", 850, 950, "great", 100],
+  ["late", 1050, 1150, "good", 50]
+]) {
+  const id = `xr-tier-${label}`;
+  const c = ready([beat(id, 1000, "uppercut_left", { placement: 5 })], undefined,
+    { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "xr" });
+  send(c, fromMs, [1, -0.4], [3, 1], [3, 2], `${id}-outside`);
+  assert.deepEqual(c.getJudgements(), [], `${label}: no prior eligible contact`);
+  send(c, toMs, [1, 1], [3, 1], [3, 2], `${id}-punch`);
+  assert.equal(c.getJudgements().length, 1, `${label}: one measured XR punch`);
+  const j = c.getJudgements()[0];
+  assert.equal(isGameplayJudgement(j), true);
+  assert.deepEqual([j.eventId, j.sessionPurpose, j.result, j.tier, [...j.diagnostics]],
+    [id, "play", "hit", tier, []], `${label}: public XR judgement carries its actual tier`);
+  assert.ok(label === "early" ? j.timingOffsetMs < 0 : j.timingOffsetMs >= 0,
+    `${label}: first qualified contact is on the expected side of center (${j.timingOffsetMs}ms)`);
+  assert.equal(j.committedTimelinePositionMs, toMs);
+  assert.equal(c.getScorePartitions()[0].score, points, `${label}: native tier supplies base points`);
+  assert.ok(c.getScorePartitions()[0].partitionId.endsWith("|input:xr"), `${label}: actual XR run`);
+  send(c, toMs + 10, [1, 1], [3, 1], [3, 2], `${id}-repeat`);
+  assert.equal(c.getJudgements().length, 1, `${label}: punch scores exactly once`);
+}
 
 // Both union directions preserve the existing single-judgement path.
 for (const facing of [false, true]) {
