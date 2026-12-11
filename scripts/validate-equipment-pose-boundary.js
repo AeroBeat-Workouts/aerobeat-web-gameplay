@@ -69,4 +69,40 @@ for (const facing of [false, true]) {
   assert.deepEqual(coordinator.getJudgements().map((j) => [j.eventId, j.result]), [["pose-note", "hit"]]);
   assert.equal(coordinator.getScorePartitions()[0].hits, 1, "two intersecting parts do not duplicate a scored hit");
 }
-console.log("Equipment pose frame boundary validation passed.");
+// A chart-bound chosen-hand run accepts only its real measured hand, not a
+// fabricated inactive wrist. The default two-hand boundary above stays strict.
+for (const hand of ["left", "right"]) {
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: `one-${hand}`, countdownStepMs: 1 });
+  const chosenVariant = { ...variant, modifierIds: [`one_handed_${hand}`], provenance: { kind: "composite" } };
+  coordinator.configureContent({ ...config, selectedVariant: chosenVariant, resolvedEvents: [{ ...event, hand, placement: hand === "left" ? 5 : 6 }] });
+  coordinator.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  assert.equal(coordinator.requestStart(0).accepted, true);
+  for (const t of [1, 2, 3]) coordinator.advance({ timestampMs: t, clock: clock(0, false) });
+  for (const t of [990, 1000, 1010]) {
+    const both = evidence(`chosen-${hand}-${t}`, t, [1, 1], [2, 1]);
+    const sample = { ...both, anchors: both.anchors.filter((a) => a.anchor !== `${hand === "left" ? "right" : "left"}_wrist`) };
+    const chosenPose = poses(both).filter((p) => p.role === `${hand}_wrist`);
+    coordinator.advance({ timestampMs: t, clock: clock(t, true), input: input(sample), equipmentPoses: chosenPose });
+  }
+  assert.equal(coordinator.getJudgements()[0]?.result, "hit", `${hand} wrist alone genuinely scores`);
+  const both = evidence(`wrong-${hand}`, 1020);
+  const wrongPose = poses(both).filter((p) => p.role !== `${hand}_wrist`);
+  assert.throws(() => coordinator.advance({ timestampMs: 1020, clock: clock(1020, true), input: input(both), equipmentPoses: wrongPose }), /selected hand role/iu);
+}
+// Runtime No Bombs is Flow-only and never permits ranked/nonlocal identity.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "hazard-identity" });
+  const noBombs = { ...variant, modifierIds: ["no_bombs"], provenance: { kind: "runtime_composite" } };
+  coordinator.configureContent({ ...config, selectedVariant: noBombs });
+  assert.deepEqual(coordinator.getSnapshot().selectedVariant.modifierIds, ["no_bombs"]);
+  for (const [overrides, expected] of [
+    [{ ranked: true }, /unranked and local-only/u],
+    [{ localOnly: false }, /unranked and local-only/u],
+    [{ mode: "boxing", rulesetId: "boxing_collider_v1" }, /only for Flow/u]
+  ]) {
+    const before = coordinator.getSnapshot();
+    assert.throws(() => coordinator.configureContent({ ...config, selectedVariant: { ...noBombs, ...overrides } }), expected);
+    assert.equal(coordinator.getSnapshot(), before, "invalid hazard variant cannot mutate configured content");
+  }
+}
+console.log("Equipment pose frame boundary validation passed, including chosen hands and Flow-only hazard identity.");

@@ -24,13 +24,13 @@ const server = createServer(async (request, response) => {
         const clock = (positionMs, playing) => ({ contextTimeSeconds: positionMs / 1000, positionSeconds: positionMs / 1000, playing });
         const input = (calibrationId, paused = false, fresh = false) => ({ calibration: { calibrationId, readiness: fresh ? "calibration_required" : "countdown" }, tracking: { gameplayPaused: paused, freshCalibrationRequired: fresh }, countdownFrozen: paused, latestEvidence: null, straightQualifications: [] });
         const measuredAnchor = (anchor, calibrationId, measurementTimestampMs, sx, sy) => ({ schema: "aerobeat/body_grid_anchor_snapshot", version: 1, anchor, calibrationId, measurementTimestampMs, valid: true, confidence: 1, rawX: (sx + 0.5) / 4, rawY: (2.5 - sy) / 3, x: (sx + 0.5) / 4, y: (2.5 - sy) / 3, cell: 5, subcell: 20 });
-        const colliderFrame = (calibrationId, measurementTimestampMs) => {
+        const colliderFrame = (calibrationId, measurementTimestampMs, mode = "flow") => {
           const positions = { nose: [3, 2], left_shoulder: [0, 0], right_shoulder: [3, 0], left_elbow: [0, 0], right_elbow: [3, 0], left_wrist: [-0.4, 1], right_wrist: [3.4, 1] };
           const anchors = Object.entries(positions).map(([anchor, [sx, sy]]) => measuredAnchor(anchor, calibrationId, measurementTimestampMs, sx, sy));
           const latestEvidence = { schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId, measuredSourceFrameId: "browser-frame-" + measurementTimestampMs, measurementTimestampMs, provenance: "measured", activeBoxingActions: [], anchors, entries: [] };
           const equipmentPoses = ["left_wrist", "right_wrist"].map((role) => {
             const wrist = anchors.find((entry) => entry.anchor === role);
-            return createResolvedEquipmentPose({ role, mode: "flow", anchor: { x: wrist.x * 4 - 0.5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/saber_capsule_v1", configIdentity: equipmentConfigIdentity });
+            return createResolvedEquipmentPose({ role, mode, anchor: { x: wrist.x * 4 - 0.5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: mode === "flow" ? "aerobeat/saber_capsule_v1" : "aerobeat/glove_obb_v1", configIdentity: equipmentConfigIdentity });
           });
           return { input: { ...input(calibrationId), sourceIdentity: "browser-camera", latestEvidence }, equipmentPoses };
         };
@@ -87,7 +87,30 @@ const server = createServer(async (request, response) => {
         profiles.select("aero.scoring.prototype-wide", { sessionState: "paused_manual" });
         profiles.select("aero.converter.prototype-reach");
         const profileSnapshot = JSON.parse(JSON.stringify(profiles.getSnapshot()));
-        window.result = { states, recoverySequence, frozen: Object.isFrozen(runtime.getSnapshot()), serializable: JSON.parse(JSON.stringify(runtime.getSnapshot())).session.sessionId, countdownReason: runtime.getSnapshot().countdown.reason, malformedFlowRejected, malformedFlowTransactional, ignoredFlowResults, ignoredBombHazard, visualProfile: profileSnapshot.active.visual.profile.profileId, scoringProfile: profileSnapshot.active.scoring.profile.profileId, regenerationRequired: profileSnapshot.regenerationRequired, bundleHash: profiles.exportProfiles().bundleHash };
+        // The actual browser-hosted public coordinator consumes the same baked
+        // mode shape as the generator helper; no UI or fake runtime is used.
+        const mixed = createAeroGameplaySessionCoordinator({ sessionId: "browser-mixed", countdownStepMs: 1 });
+        const mixedFlow = { ...variant, variantId: "mixed-flow", chartId: "mixed-flow", mode: "flow", rulesetId: "flow_colliders_v1", recipeId: null };
+        const mixedBoxing = { ...variant, variantId: "mixed-boxing", chartId: "mixed-boxing", mode: "boxing", rulesetId: "boxing_collider_v1", recipeId: null };
+        mixed.configureAuthoredModePlan({
+          plan: { variant: "mixed", initialState: { mode: "flow" }, transitions: [
+            { id: "first", sourceCandidateId: "first", sourceCandidateKind: "section", cueTimeMs: 500, cutTimeMs: 1000, authoredBeat: 2, state: { mode: "boxing" } },
+            { id: "second", sourceCandidateId: "second", sourceCandidateKind: "drop", cueTimeMs: 1500, cutTimeMs: 2000, authoredBeat: 4, state: { mode: "flow" } }
+          ] },
+          flowConfiguration: { packageId: "mixed", selectedVariant: mixedFlow, resolvedEvents: [] },
+          boxingConfiguration: { packageId: "mixed", selectedVariant: mixedBoxing, resolvedEvents: [] },
+          equipmentConfigIdentities: { flow: equipmentConfigIdentity, boxing: equipmentConfigIdentity }
+        });
+        mixed.advance({ timestampMs: 0, clock: clock(0, false), input: input("mixed-cal") });
+        mixed.requestStart(0);
+        for (const t of [1, 2, 3]) mixed.advance({ timestampMs: t, clock: clock(0, false) });
+        const mixedModes = [];
+        for (const [position, mode] of [[500, "flow"], [1000, "boxing"], [2000, "flow"]]) {
+          mixed.advance({ timestampMs: position, clock: clock(position, true), ...colliderFrame("mixed-cal", position, mode) });
+          mixedModes.push(mixed.getSnapshot().selectedVariant.mode);
+        }
+        mixed.destroy();
+        window.result = { mixedModes, states, recoverySequence, frozen: Object.isFrozen(runtime.getSnapshot()), serializable: JSON.parse(JSON.stringify(runtime.getSnapshot())).session.sessionId, countdownReason: runtime.getSnapshot().countdown.reason, malformedFlowRejected, malformedFlowTransactional, ignoredFlowResults, ignoredBombHazard, visualProfile: profileSnapshot.active.visual.profile.profileId, scoringProfile: profileSnapshot.active.scoring.profile.profileId, regenerationRequired: profileSnapshot.regenerationRequired, bundleHash: profiles.exportProfiles().bundleHash };
       </script>`);
       return;
     }
@@ -115,7 +138,7 @@ try {
   await page.goto(`http://127.0.0.1:${address.port}/`);
   await page.waitForFunction(() => "result" in window);
   const result = await page.evaluate(() => window.result);
-  assert.deepEqual(result, { states: ["idle", "calibrating", "countdown", "playing", "paused_tracking", "paused_tracking", "countdown"], recoverySequence: [3, 2, 2, 1, "playing"], frozen: true, serializable: "browser", countdownReason: "tracking_resume", malformedFlowRejected: true, malformedFlowTransactional: true, ignoredFlowResults: [["browser-arc", "ignored"], ["browser-burst", "ignored"]], ignoredBombHazard: true, visualProfile: "aero.visual.compact", scoringProfile: "aero.scoring.prototype-wide", regenerationRequired: true, bundleHash: "sha256:2e21f3ea0037f25b6e4c24032402a7663a098bc6f4cfc5e0ca34409b2e83d4ff" });
+  assert.deepEqual(result, { mixedModes: ["flow", "boxing", "flow"], states: ["idle", "calibrating", "countdown", "playing", "paused_tracking", "paused_tracking", "countdown"], recoverySequence: [3, 2, 2, 1, "playing"], frozen: true, serializable: "browser", countdownReason: "tracking_resume", malformedFlowRejected: true, malformedFlowTransactional: true, ignoredFlowResults: [["browser-arc", "ignored"], ["browser-burst", "ignored"]], ignoredBombHazard: true, visualProfile: "aero.visual.compact", scoringProfile: "aero.scoring.prototype-wide", regenerationRequired: true, bundleHash: "sha256:2e21f3ea0037f25b6e4c24032402a7663a098bc6f4cfc5e0ca34409b2e83d4ff" });
   assert.deepEqual(consoleNoise, []);
 } finally {
   await browser.close();
