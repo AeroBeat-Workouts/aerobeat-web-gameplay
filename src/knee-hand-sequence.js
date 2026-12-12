@@ -3,7 +3,7 @@
 /** @typedef {{x:number,y:number}} Point */
 /** @typedef {"left"|"right"} Hand */
 /** @typedef {{hands:Hand[],trails:Partial<Record<Hand,Point[]>>,phases:{prepareStartMs:number,holdStartMs:number,descentStartMs:number,contactMs:number,recoveryEndMs:number},holdDurationMs:number,contactToleranceMs:number,freshnessMs:number,maxSampleGapMs:number,minimumConfidence:number,acquisitionRadius:number,pathRadius:number,terminalRadius:number,maxProgressStep:number,backtrackTolerance:number,terminalProgress:number}} SequenceConfig */
-/** @typedef {{phase:string,holdSinceMs:number|null,progress:Partial<Record<Hand,number>>,lastFrameId:string|null,lastMeasurementMs:number|null,lastSongTimeMs:number|null,sourceIdentity:string|null,calibrationId:string|null,terminalContact:boolean,contactTimeMs:number|null,reason:string|null}} SequenceState */
+/** @typedef {{phase:string,holdSinceMs:number|null,progress:Partial<Record<Hand,number>>,positions:Partial<Record<Hand,Readonly<Point>>>,lastFrameId:string|null,lastMeasurementMs:number|null,lastSongTimeMs:number|null,sourceIdentity:string|null,calibrationId:string|null,terminalContact:boolean,contactTimeMs:number|null,reason:string|null}} SequenceState */
 
 const distance = (/** @type {Point} */ a, /** @type {Point} */ b) => Math.hypot(a.x - b.x, a.y - b.y);
 const finite = (/** @type {unknown} */ value) => typeof value === "number" && Number.isFinite(value);
@@ -15,7 +15,7 @@ export function createKneeHandSequenceConfig(value) {
   const times = [value.phases.prepareStartMs, value.phases.holdStartMs, value.phases.descentStartMs, value.phases.contactMs, value.phases.recoveryEndMs];
   const positive = [value.holdDurationMs, value.freshnessMs, value.maxSampleGapMs, value.acquisitionRadius, value.pathRadius, value.terminalRadius, value.maxProgressStep, value.terminalProgress];
   const nonnegative = [value.contactToleranceMs, value.backtrackTolerance];
-  if (!times.every(finite) || times.some((t, i) => i > 0 && t <= times[i - 1]) || !positive.every(n => finite(n) && n > 0) || !nonnegative.every(n => finite(n) && n >= 0) || !finite(value.minimumConfidence) || value.minimumConfidence < 0 || value.minimumConfidence > 1 || value.maxProgressStep > 1 || value.terminalProgress > 1 || value.backtrackTolerance > 1 || value.holdDurationMs > value.phases.descentStartMs - value.phases.holdStartMs || value.phases.contactMs + value.contactToleranceMs > value.phases.recoveryEndMs) throw new TypeError("Invalid knee hand sequence timing/tolerances");
+  if (!times.every(finite) || times.some((t, i) => i > 0 && t <= times[i - 1]) || !positive.every(n => finite(n) && n > 0) || !nonnegative.every(n => finite(n) && n >= 0) || !finite(value.minimumConfidence) || value.minimumConfidence < 0 || value.minimumConfidence > 1 || value.maxProgressStep > 1 || value.terminalProgress > 1 || value.backtrackTolerance > 1 || value.holdDurationMs > value.phases.holdStartMs - value.phases.prepareStartMs || value.phases.contactMs + value.contactToleranceMs > value.phases.recoveryEndMs) throw new TypeError("Invalid knee hand sequence timing/tolerances");
   if (!Array.isArray(value.hands) || value.hands.length < 1 || value.hands.length > 2 || new Set(value.hands).size !== value.hands.length || value.hands.some(hand => hand !== "left" && hand !== "right")) throw new TypeError("Require both hands or one chosen hand");
   const trails = {};
   for (const hand of value.hands) {
@@ -30,7 +30,7 @@ export function createKneeHandSequenceConfig(value) {
 
 /** @returns {Readonly<SequenceState>} */
 export function createKneeHandSequenceState() {
-  return freezeState({ phase: "prepare", holdSinceMs: null, progress: {}, lastFrameId: null, lastMeasurementMs: null, lastSongTimeMs: null, sourceIdentity: null, calibrationId: null, terminalContact: false, contactTimeMs: null, reason: null });
+  return freezeState({ phase: "prepare", holdSinceMs: null, progress: {}, positions: Object.freeze({}), lastFrameId: null, lastMeasurementMs: null, lastSongTimeMs: null, sourceIdentity: null, calibrationId: null, terminalContact: false, contactTimeMs: null, reason: null });
 }
 
 /** @param {SequenceState} state @returns {Readonly<SequenceState>} */
@@ -82,10 +82,12 @@ export function getKneeHandSequenceView(config, state, timelinePositionMs) {
   const cuePhase = timelinePositionMs < p.prepareStartMs ? "inactive" : timelinePositionMs < p.holdStartMs ? "prepare" : timelinePositionMs < p.descentStartMs ? "hold" : timelinePositionMs < p.contactMs ? "descent" : timelinePositionMs < p.recoveryEndMs ? "recovery" : "complete";
   const hands = {};
   for (const hand of config.hands) {
-    const trail = config.trails[hand]; const actualProgress = state.progress[hand] ?? null;
-    hands[hand] = Object.freeze({ cuePosition: sampleTrail(trail, expectedProgress), actualPosition: actualProgress === null ? null : sampleTrail(trail, actualProgress), actualProgress });
+    const trail = config.trails[hand]; const actualPosition = state.positions[hand] ?? null;
+    // A small permitted reversal moves the wrist, not the judge's high-water mark.
+    const actualProgress = actualPosition === null ? null : state.phase === "hold" || state.phase === "wait" ? 0 : project(trail, actualPosition).progress;
+    hands[hand] = Object.freeze({ cuePosition: sampleTrail(trail, expectedProgress), actualPosition, actualProgress });
   }
-  return Object.freeze({ cuePhase, sequencePhase: state.phase, active: timelinePositionMs >= p.prepareStartMs && timelinePositionMs < p.recoveryEndMs, expectedProgress, hands: Object.freeze(hands) });
+  return Object.freeze({ cuePhase, sequencePhase: state.phase, contactTimeMs: state.contactTimeMs, active: timelinePositionMs >= p.prepareStartMs && timelinePositionMs < p.recoveryEndMs, expectedProgress, hands: Object.freeze(hands) });
 }
 
 /** Pure one-event reducer. Caller owns event identity, lifecycle, scoring and publication.
@@ -97,10 +99,14 @@ export function getKneeHandSequenceView(config, state, timelinePositionMs) {
 export function advanceKneeHandSequence(config, state, frame) {
   const next = { ...state, progress: { ...state.progress }, terminalContact: false, reason: null };
   const recoveryPhase = frame.timelinePositionMs >= config.phases.recoveryEndMs ? "complete" : "recovery";
-  const reset = (/** @type {string} */ reason) => freezeState({ ...next, phase: state.contactTimeMs !== null ? recoveryPhase : frame.timelinePositionMs < config.phases.descentStartMs ? "prepare" : "failed", holdSinceMs: null, progress: {}, reason });
+  const reset = (/** @type {string} */ reason) => freezeState({
+    ...next, reason, holdSinceMs: null, progress: {},
+    positions: state.contactTimeMs !== null ? state.positions : Object.freeze({}),
+    phase: state.contactTimeMs !== null ? recoveryPhase : frame.timelinePositionMs < config.phases.holdStartMs ? "prepare" : "failed"
+  });
   if (!finite(frame.timestampMs) || !finite(frame.timelinePositionMs)) throw new TypeError("Require finite authoritative clocks");
   if (state.phase === "cancelled" || state.phase === "failed") return freezeState(next);
-  if (frame.cancelled) return state.contactTimeMs !== null ? reset("cancelled") : freezeState({ ...next, phase: "cancelled", holdSinceMs: null, progress: {}, reason: "cancelled" });
+  if (frame.cancelled) return state.contactTimeMs !== null ? reset("cancelled") : freezeState({ ...next, phase: "cancelled", holdSinceMs: null, progress: {}, positions: Object.freeze({}), reason: "cancelled" });
   if (!frame.upperBodyTracked) return reset("upper_body_lost");
   const input = frame.input;
   const evidence = /** @type {Record<string,unknown>|undefined} */ (input?.latestEvidence);
@@ -114,7 +120,7 @@ export function advanceKneeHandSequence(config, state, frame) {
     const anchors = evidence.anchors.filter(a => a?.anchor === `${hand}_wrist`);
     const anchor = anchors[0];
     if (anchors.length !== 1 || anchor.valid !== true || !finite(anchor.confidence) || anchor.confidence < config.minimumConfidence || anchor.confidence > 1 || anchor.calibrationId !== frame.calibrationId || anchor.measurementTimestampMs !== measurementMs || !finite(anchor.x) || !finite(anchor.y)) return reset("required_hand_absent");
-    points[hand] = { x: 4 * anchor.x - 0.5, y: 2.5 - 3 * anchor.y };
+    points[hand] = Object.freeze({ x: 4 * anchor.x - 0.5, y: 2.5 - 3 * anchor.y });
   }
   // Contact remains irreversible even if recovery loses input or is cancelled.
   if (state.contactTimeMs !== null) {
@@ -131,17 +137,20 @@ export function advanceKneeHandSequence(config, state, frame) {
   const stationarySongTime = songMs === state.lastSongTimeMs;
   Object.assign(next, { lastFrameId: evidence.measuredSourceFrameId, lastMeasurementMs: measurementMs, lastSongTimeMs: songMs, calibrationId: frame.calibrationId, sourceIdentity: input.sourceIdentity });
   if (state.lastMeasurementMs !== null && (measurementMs - state.lastMeasurementMs > config.maxSampleGapMs || songMs - /** @type {number} */ (state.lastSongTimeMs) > config.maxSampleGapMs)) return reset("sample_gap");
-  if (songMs < config.phases.holdStartMs) return freezeState({ ...next, phase: "prepare", holdSinceMs: null, progress: {} });
+  if (songMs < config.phases.prepareStartMs) return freezeState(next);
   if (songMs > config.phases.contactMs + config.contactToleranceMs) return reset("contact_expired");
+  // READY is for keeping a measured grip, not earning one. Use capture time,
+  // so a fresh frame measured at the deadline may arrive after it.
+  if (songMs > config.phases.holdStartMs && state.phase !== "wait" && state.phase !== "descent") return reset("hold_incomplete");
+  next.positions = Object.freeze(points);
   const atStart = config.hands.every(hand => distance(points[hand], config.trails[hand][0]) <= config.acquisitionRadius);
   if (songMs < config.phases.descentStartMs) {
     if (!atStart) return reset("early_departure");
     next.holdSinceMs ??= songMs;
     next.phase = songMs - next.holdSinceMs >= config.holdDurationMs ? "wait" : "hold";
+    if (songMs === config.phases.holdStartMs && next.phase !== "wait") return reset("hold_incomplete");
     return freezeState(next);
   }
-  // The hold must have been completed by actual measured evidence BEFORE descent opens.
-  if (state.phase !== "wait" && state.phase !== "descent") return reset("hold_incomplete");
   next.phase = "descent";
   for (const hand of config.hands) {
     const trail = config.trails[hand]; const measured = project(trail, points[hand]);

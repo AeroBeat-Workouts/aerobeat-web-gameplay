@@ -8,7 +8,7 @@ import { createAeroGameplaySessionCoordinator, getKneeHandSequenceView, createKn
 const hash = value => ({ schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: value.repeat(64) });
 const equipmentIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: "b".repeat(64) };
 const variant = (knee = true) => ({ variantId: "derived-chart", chartId: "normal-chart", mode: "boxing", rulesetId: "boxing_collider_v1", recipeId: null, ranked: false, localOnly: true, modifierIds: knee ? ["knee_drop_upper_body_v1"] : [], mapHash: hash("a"), scoreIdentityHash: hash(knee ? "c" : "a") });
-const phases = { prepareStartMs: 100, holdStartMs: 200, descentStartMs: 600, contactMs: 1000, recoveryEndMs: 1200 };
+const phases = { prepareStartMs: 100, holdStartMs: 300, descentStartMs: 600, contactMs: 1000, recoveryEndMs: 1200 };
 const tolerances = { trails: { left: [{ x: 1, y: 2 }, { x: 1, y: 1 }, { x: 1, y: 0 }], right: [{ x: 2, y: 2 }, { x: 2, y: 1 }, { x: 2, y: 0 }] }, holdDurationMs: 200, contactToleranceMs: 50, freshnessMs: 80, maxSampleGapMs: 100, minimumConfidence: .5, acquisitionRadius: .1, pathRadius: .1, terminalRadius: .1, maxProgressStep: .3, backtrackTolerance: .05, terminalProgress: .95 };
 const action = (hands = ["left", "right"], id = "planner-stable-drop-left") => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId: id, chartId: "normal-chart", variantId: "derived-chart", centerTimestampMs: phases.contactMs, type: "knee_drop_left", endpointSide: "left", placement: { kind: "calibrated_upper_reach", side: "left" }, hands, phases: { ...phases }, kneeHandSequence: structuredClone(tolerances) });
 const punch = () => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId: "normal-punch", chartId: "normal-chart", variantId: "derived-chart", centerTimestampMs: 1600, type: "straight_left", spatialTarget: { targetCell: 5, acceptedSubcells: [], sourceCell: -1 } });
@@ -47,6 +47,8 @@ function assertFutureRow(c, hands = ["left", "right"]) {
   const rows = c.getSnapshot().kneeHandSequences;
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].phases, phases);
+  assert.equal(rows[0].endpointSide, "left");
+  assert.equal(rows[0].view.contactTimeMs, null);
   assert.equal(rows[0].view.active, false, "metadata must not open native acquisition");
   assert.equal(rows[0].view.cuePhase, "inactive");
   assert.deepEqual(Object.keys(rows[0].view.hands).sort(), [...hands].sort());
@@ -233,6 +235,7 @@ for (const [mode, rulesetId] of [["flow", "flow_colliders_v1"], ["boxing", "boxi
       assert.equal(isGameplayJudgement(judgement), true);
       assert.equal(judgement.rulesetId, rulesetId);
       assert.equal(judgement.timingOffsetMs, offset);
+      assert.equal(c.getSnapshot().kneeHandSequences[0].view.contactTimeMs, 1000 + offset);
       assert.equal(judgement.tier, mode === "flow" || offset === 0 ? "great" : "good");
       assert.equal(partition.score, mode === "flow" || offset === 0 ? 100 : 50);
       assert.equal(partition.hits, 1); assert.equal(partition.rulesetId, rulesetId);
@@ -269,6 +272,36 @@ test("crossed collider pairs, retired domains and missing upper-body modifier re
     assert.equal(c.getSnapshot(), before);
   }
   c.destroy();
+});
+
+test("canonical grip deadline leaves a full second READY, then measured contact lasts only through recovery", () => {
+  const e = action();
+  e.phases = { prepareStartMs: 100, holdStartMs: 2100, descentStartMs: 3100, contactMs: 3700, recoveryEndMs: 4500 };
+  e.centerTimestampMs = e.phases.contactMs;
+  for (const start of [1900, 2200]) {
+    const c = ready([e]);
+    const view = () => c.getSnapshot().kneeHandSequences[0].view;
+    for (let t = start; t < 3100; t += 100) {
+      send(c, t, 2, { age: 40 });
+      if (t >= 2100) assert.equal(view().sequencePhase, start === 1900 ? "wait" : "failed");
+      assert.equal(view().contactTimeMs, null);
+    }
+    for (let t = 3100; t <= 3700; t += 100) send(c, t, (3700 - t) / 300, { leftX: 1.0625, age: 40 });
+    send(c, 3800);
+    if (start === 1900) {
+      assert.equal(view().contactTimeMs, 3700);
+      assert.deepEqual(view().hands.left.actualPosition, { x: 1.0625, y: 0 });
+      assert.equal(view().hands.left.actualProgress, 1);
+      assert.equal(c.getScorePartitions()[0].score, 100);
+    } else {
+      assert.equal(view().contactTimeMs, null);
+      assert.equal(view().hands.left.actualPosition, null);
+      assert.equal(c.getScorePartitions()[0].misses, 1);
+    }
+    send(c, 4499); assert.equal(view().contactTimeMs, start === 1900 ? 3700 : null);
+    send(c, 4500); assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
+    c.destroy();
+  }
 });
 
 test("two fresh measured hands complete through actual coordinator and score exactly once", () => {
@@ -383,7 +416,7 @@ test("singleton passive absence resets its hold and genuine safety loss still pa
   const c = ready([action(["right"])]);
   for (const t of [100, 200, 300, 400, 500]) send(c, t, 2, { onlyHand: "right" });
   c.advance({ timestampMs: 560, clock: clock(550), input: input(null) });
-  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "prepare");
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "failed");
   for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5], [1000, 0], [1100, 0]]) send(c, t, y, { onlyHand: "right" });
   assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
   const loss = ready([action(["right"])]); send(loss, 100, 2, { onlyHand: "right" });
@@ -394,7 +427,13 @@ test("singleton passive absence resets its hold and genuine safety loss still pa
 
 test("left/right endpoint DTO and null authoredBeat use same upper-body path", () => {
   const e = action(); e.type = "knee_drop_right"; e.endpointSide = "right"; e.placement.side = "right"; e.authoredBeat = null;
-  const c = ready([e]); hold(c); descend(c); assert.equal(c.getScorePartitions()[0].hits, 1);
+  for (const modifiers of [[], ["mirror"]]) {
+    // The producer already resolves mirror; never flip the incoming endpoint again.
+    const c = ready([e], true, modifiers);
+    assert.equal(c.getSnapshot().kneeHandSequences[0].endpointSide, "right");
+    hold(c); descend(c); assert.equal(c.getScorePartitions()[0].hits, 1);
+    assert.equal(c.getSnapshot().kneeHandSequences[0].endpointSide, "right");
+  }
 });
 
 test("repeated render publications cannot reset sustained hold or manufacture progress", () => {
@@ -440,6 +479,7 @@ test("early departure, path shortcut, stale repeated or absent hand evidence exp
     send(c, 1100, 0);
     assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]], kind);
     assert.equal(c.getScorePartitions()[0].hits, 0, kind); assert.equal(c.getScorePartitions()[0].misses, 1, kind);
+    assert.equal(c.getSnapshot().kneeHandSequences[0].view.contactTimeMs, null, kind);
   }
 });
 
