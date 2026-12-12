@@ -8,7 +8,7 @@ import { advanceKneeHandSequence, createKneeHandSequenceConfig, createKneeHandSe
 const config = createKneeHandSequenceConfig({
   hands: ["left", "right"],
   trails: { left: [{ x: 0, y: 2 }, { x: 0, y: 1 }, { x: 0, y: 0 }], right: [{ x: 1, y: 2 }, { x: 1, y: 1 }, { x: 1, y: 0 }] },
-  phases: { prepareStartMs: -100, holdStartMs: 0, descentStartMs: 400, contactMs: 800, recoveryEndMs: 1000 },
+  phases: { prepareStartMs: 0, holdStartMs: 200, descentStartMs: 400, contactMs: 800, recoveryEndMs: 1000 },
   holdDurationMs: 200, contactToleranceMs: 50, freshnessMs: 50, maxSampleGapMs: 100,
   minimumConfidence: 0.5, acquisitionRadius: 0.1, pathRadius: 0.1, terminalRadius: 0.1,
   maxProgressStep: 0.3, backtrackTolerance: 0.05, terminalProgress: 0.95
@@ -46,7 +46,7 @@ test("exported helper snapshots config, sustains measured hold, follows trail, c
 
 test("render getter uses authored phase boundaries, clamped arc length and no invented measured progress", () => {
   const s = createKneeHandSequenceState();
-  const cases = [[-101, "inactive", 0, false], [-100, "prepare", 0, true], [0, "hold", 0, true], [400, "descent", 0, true], [600, "descent", 0.5, true], [800, "recovery", 1, true], [1000, "complete", 1, false]];
+  const cases = [[-1, "inactive", 0, false], [0, "prepare", 0, true], [200, "hold", 0, true], [400, "descent", 0, true], [600, "descent", 0.5, true], [800, "recovery", 1, true], [1000, "complete", 1, false]];
   for (const [t, phase, progress, active] of cases) {
     const view = getKneeHandSequenceView(config, s, t);
     assert.equal(view.cuePhase, phase); assert.equal(view.expectedProgress, progress); assert.equal(view.active, active);
@@ -68,15 +68,24 @@ test("render cue samples unequal polyline segments by distance, matching measure
   assert.equal(getKneeHandSequenceView(c, s, 800).sequencePhase, "descent", "clock cue cannot award contact");
 });
 
-test("planner holdStartMs opens acquisition; preparation cannot bank hold time", () => {
-  const c = createKneeHandSequenceConfig({ ...config, phases: { ...config.phases, prepareStartMs: 0, holdStartMs: 100 } });
-  assert.ok(Object.isFrozen(c.phases));
-  let s = step(createKneeHandSequenceState(), 0, 2, c);
-  assert.equal(s.phase, "prepare"); assert.equal(s.holdSinceMs, null);
-  s = step(s, 100, 2, c);
-  assert.equal(s.phase, "hold"); assert.equal(s.holdSinceMs, 100);
-  s = step(s, 200, 2, c); s = step(s, 300, 2, c);
-  assert.equal(s.phase, "wait");
+test("measured grip completes by holdStart, including fresh delayed evidence but never late samples", () => {
+  assert.ok(Object.isFrozen(config.phases));
+  assert.throws(() => createKneeHandSequenceConfig({ ...config, holdDurationMs: 201 }), TypeError);
+  const early = step(createKneeHandSequenceState(), -50);
+  assert.equal(early.holdSinceMs, null);
+  const partial = step(step(early, 0), 100, 1.9375);
+  const gripping = getKneeHandSequenceView(config, partial, 100).hands.left;
+  assert.deepEqual(gripping.actualPosition, { x: 0, y: 1.9375 });
+  assert.equal(gripping.actualProgress, 0);
+  const ready = getKneeHandSequenceView(config, step(partial, 200, 1.9375), 200).hands.left;
+  assert.deepEqual(ready.actualPosition, gripping.actualPosition);
+  assert.equal(ready.actualProgress, 0);
+  const delayed = frame(200); delayed.timestampMs += 50; delayed.timelinePositionMs += 50;
+  assert.equal(advanceKneeHandSequence(config, partial, delayed).phase, "wait");
+  const late = step(step(step(createKneeHandSequenceState(), 1), 101), 201);
+  assert.equal(late.phase, "failed"); assert.equal(late.reason, "hold_incomplete");
+  assert.equal(step(createKneeHandSequenceState(), 250).phase, "failed");
+  assert.equal(step(step(waiting(), 310, 1), 320).phase, "failed");
 });
 
 test("hold cannot be inferred from elapsed render time or first late measurement", () => {
@@ -97,6 +106,20 @@ test("premature release resets sustained hold; no early descent, shortcut or ear
   let early = step(s, 400, 1.5);
   early = step(early, 450, 1); early = step(early, 500, 0.5); early = step(early, 550, 0);
   assert.equal(early.reason, "early_terminal"); assert.equal(early.terminalContact, false);
+});
+
+test("frozen measured XY and matching projection follow small reversals without changing judge credit", () => {
+  const s = step(waiting(), 400, 1.5);
+  const f = frame(500, 1.5625);
+  f.input.latestEvidence.anchors[0].x += 1 / 64;
+  const moved = advanceKneeHandSequence(config, s, f);
+  f.input.latestEvidence.anchors[0].x = 1;
+  const hand = getKneeHandSequenceView(config, moved, 800).hands.left;
+  assert.ok(Object.isFrozen(moved.positions) && Object.isFrozen(hand.actualPosition));
+  assert.deepEqual(hand.actualPosition, { x: .0625, y: 1.5625 });
+  assert.equal(hand.actualProgress, .21875);
+  assert.equal(moved.progress.left, .25);
+  assert.equal(moved.contactTimeMs, null);
 });
 
 test("all required hands must follow corridor without excessive reverse progress", () => {
@@ -131,6 +154,10 @@ test("upper-body loss, identity change, cancellation and sample gap cannot bridg
     if (kind === "cancel") f.cancelled = true;
     const reset = advanceKneeHandSequence(config, s, f);
     assert.ok(["failed", "cancelled"].includes(reset.phase), kind); assert.deepEqual(reset.progress, {});
+    const view = getKneeHandSequenceView(config, reset, 600);
+    assert.equal(view.contactTimeMs, null, kind);
+    assert.equal(view.hands.left.actualPosition, null, kind);
+    assert.equal(view.hands.left.actualProgress, null, kind);
     assert.equal(step(reset, 600, 0).terminalContact, false);
   }
 });
@@ -161,6 +188,10 @@ test("loss during recovery clears progress without undoing contact or emitting i
   const recovered = advanceKneeHandSequence(config, s, lost);
   assert.deepEqual(recovered.progress, {}); assert.equal(recovered.phase, "recovery");
   assert.equal(recovered.contactTimeMs, 800); assert.equal(recovered.terminalContact, false);
+  const view = getKneeHandSequenceView(config, recovered, 900);
+  assert.equal(view.contactTimeMs, 800);
+  assert.deepEqual(view.hands.left.actualPosition, { x: 0, y: 0 });
+  assert.equal(view.hands.left.actualProgress, 1);
   assert.equal(step(recovered, 1000, 0).phase, "complete");
 });
 
@@ -278,7 +309,18 @@ test("exact actual 0635 public trace survives its stationary-song sample and con
       calibrationId: row.session.calibrationId, upperBodyTracked: row.safety.ready, input: row.input
     });
     if (index < 74) {
-      assert.deepEqual(getKneeHandSequenceView(c, s, row.session.timelinePositionMs), row.sequence.view, `actual pre-defect view ${index}`);
+      // The old capture acquired in READY and rendered snapped positions. Compare
+      // its unchanged clock cues and check actual positions against raw evidence.
+      const view = getKneeHandSequenceView(c, s, row.session.timelinePositionMs);
+      for (const key of ["cuePhase", "expectedProgress", "active"]) assert.equal(view[key], row.sequence.view[key], `actual pre-defect ${key} ${index}`);
+      assert.equal(view.contactTimeMs, null);
+      for (const hand of c.hands) {
+        assert.deepEqual(view.hands[hand].cuePosition, row.sequence.view.hands[hand].cuePosition);
+        if (s.holdSinceMs !== null) {
+          const wrist = e.anchors.find(a => a.anchor === `${hand}_wrist`);
+          assert.deepEqual(view.hands[hand].actualPosition, { x: 4 * wrist.x - .5, y: 2.5 - 3 * wrist.y });
+        }
+      }
       beforeDefectMatches += 1;
     }
     if (index === 74) {

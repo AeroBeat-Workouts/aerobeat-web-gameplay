@@ -2269,7 +2269,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (destroyed) return Object.freeze([]);
     // Presentation needs the real authored clock/geometry before acquisition opens.
     // Exposing future state does not evaluate input or advance the native sequence.
-    return Object.freeze([...kneeHandSequences.values()].filter(({ config, event }) => Number(event.centerTimestampMs) > seekExcludedThroughMs && timelinePositionMs < config.phases.recoveryEndMs).map(({ event, config, state: sequenceState }) => Object.freeze({ eventId: String(event.eventId), phases: config.phases, trails: config.trails, view: getKneeHandSequenceView(config, sequenceState, timelinePositionMs) })));
+    return Object.freeze([...kneeHandSequences.values()].filter(({ config, event }) => Number(event.centerTimestampMs) > seekExcludedThroughMs && timelinePositionMs < config.phases.recoveryEndMs).map(({ event, config, state: sequenceState }) => Object.freeze({ eventId: String(event.eventId), endpointSide: event.endpointSide, phases: config.phases, trails: config.trails, view: getKneeHandSequenceView(config, sequenceState, timelinePositionMs) })));
   }
 
   /**
