@@ -39,6 +39,13 @@ assert.throws(() => sectionResult([/** @type {never} */ ("perfect")]), /unknown 
 
 assert.deepEqual(newRating(), { R: 2, sigma: 1.5, sections: 0 });
 {
+  const options = { rating: newRating(), sessionMinutesAtStart: 3, firstSongOfSession: false };
+  assert.equal(createDifficultyController({ ...options, carriedLevel: 3 }).getLevel(), 3);
+  assert.equal(options.rating.R, 2, 'an earned start does not rewrite the rating');
+  assert.throws(() => createDifficultyController({ ...options, firstSongOfSession: true, carriedLevel: 3 }), /Invalid carried chart level/u);
+  assert.throws(() => createDifficultyController({ ...options, carriedLevel: /** @type {never} */ (7) }), /Invalid carried chart level/u);
+}
+{
   const fresh = newRating();
   const full = updateRating(fresh, { stars: 2, notes: 16, s: 1 }, { sessionMinutes: 1 });
   near(full.R - 2, 0.75 * (1 - 0.85), 1e-12, "new athlete K = 0.75");

@@ -249,7 +249,7 @@ Exports are exact `aerobeat/prototype_profile_bundle` v1 records. Profile `conte
 - `newRating()`, `updateRating(rating, {stars, notes, s}, {sessionMinutes})`, `inflateIdle(rating, days)`, `targetLevel(R)`.
 - `blendScore(ratings, playSeconds30d, {mostRecentKey?})` and `athleteScore(R)`: the 0..100 athlete score.
 - `songSummary(sections)`: accuracy (0..100) and note-weighted average stars.
-- `createDifficultyController({rating, sessionMinutesAtStart, firstSongOfSession, sessionBestByLevel?})`: feed judgements with `recordJudgement`, call `decide({bar, songSeconds})` at every 4-bar boundary (multiples of 8 close a section) for `{level, reason}`, and `finishSong(songSeconds)` for accuracy, average stars and the new rating.
+- `createDifficultyController({rating, sessionMinutesAtStart, firstSongOfSession, sessionBestByLevel?, carriedLevel?})`: use `carriedLevel` only when an earned step selected the next song’s starting chart. It changes the starting level, not the stored rating, and is invalid on the first song. Feed judgements with `recordJudgement`, call `decide({bar, songSeconds})` at every 4-bar boundary (multiples of 8 close a section) for `{level, reason}`, and `finishSong(songSeconds)` for accuracy, average stars and the new rating.
 
 Two constants differ from the plan, both tuned by the simulated athletes in `scripts/validate-athlete-rating.js`: doubt shrinks 2% per section (plan: 7%), and while doubt is above its 0.25 floor the step-up target is `floor(R + σ − 0.25)` instead of `floor(R)`. With the plan values, athletes at 4.0 and 5.8 stars needed 10–35 songs to converge because their doubt settled before they were served charts near their skill.
 

@@ -258,6 +258,7 @@ export function songSummary(sections) {
  *   readonly rating: AthleteRating,
  *   readonly sessionMinutesAtStart: number,
  *   readonly firstSongOfSession: boolean,
+ *   readonly carriedLevel?: AthleteChartLevel,
  *   readonly sessionBestByLevel?: AthleteSessionBest
  * }} options
  * @returns {AthleteDifficultyController}
@@ -277,6 +278,12 @@ export function createDifficultyController(options) {
   }
 
   let level = clampLevel(targetLevel(rating.R) - (options.firstSongOfSession ? 1 : 0));
+  // An earned step may already have selected the next song's starting chart.
+  // Start measuring that chart immediately without changing the stored rating.
+  if (options.carriedLevel !== undefined) {
+    if (options.firstSongOfSession || !isLevel(options.carriedLevel)) throw new RangeError('Invalid carried chart level');
+    level = options.carriedLevel;
+  }
   /** @type {AthleteServedSection[]} */
   const served = [];
   /** @type {string[]} */
