@@ -251,7 +251,8 @@ export function songSummary(sections) {
 /**
  * Per-song difficulty controller. Feed every judged note/contact in order with
  * `recordJudgement`, and call `decide` at every 4-bar boundary (bar counted from
- * the first downbeat; multiples of 8 close a section). `finishSong` closes the
+ * the first downbeat; multiples of 8 close sections with at least 6 notes).
+ * Sparse sections stay open across boundaries. `finishSong` closes the
  * last partial section.
  * @param {{
  *   readonly rating: AthleteRating,
@@ -370,7 +371,7 @@ export function createDifficultyController(options) {
     }
 
     const steppedDownThisSection = open.steppedDown;
-    const section = closeSection(minutes);
+    const section = open.notes >= C.minimumSectionNotes ? closeSection(minutes) : null;
     const pct = section ? `${Math.round(section.s * 100)}%` : "";
 
     // Step down.

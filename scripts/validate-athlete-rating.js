@@ -130,6 +130,34 @@ const settledAt = (R) => ({ R, sigma: 0.25, sections: 60 });
   assert.match(up.reason, /^bar 16: up to 5, last two sections 100%, 100%$/u);
 }
 {
+  // Sparse windows pool into full sections, not separate votes for a step up.
+  const controller = createDifficultyController({ rating: settledAt(5.5), sessionMinutesAtStart: 2, firstSongOfSession: true });
+  for (const bar of [8, 16, 24, 32]) {
+    for (let i = 0; i < 3; i += 1) controller.recordJudgement("great");
+    const decision = controller.decide({ bar, songSeconds: bar * 2 });
+    assert.equal(decision.level, bar === 32 ? 5 : 4);
+    assert.equal(controller.getRating().sections, 60 + Math.floor(bar / 16));
+  }
+  for (let i = 0; i < 5; i += 1) controller.recordJudgement("good");
+  controller.decide({ bar: 40, songSeconds: 80 });
+  const summary = controller.finishSong(81);
+  assert.equal(summary.rating.sections, 62);
+  assert.deepEqual(controller.getSnapshot().sections.map(({ notes, counted }) => [notes, counted]), [[6, true], [6, true], [5, false]]);
+  near(summary.accuracy, (12 + 5 * 0.75) / 17 * 100, 1e-9, "uncounted tail retains its weight");
+}
+{
+  // Fast down still fires before six notes; closing that pool must not step twice.
+  const controller = createDifficultyController({ rating: settledAt(4.2), sessionMinutesAtStart: 2, firstSongOfSession: false });
+  for (let i = 0; i < 5; i += 1) controller.recordJudgement("miss");
+  assert.equal(controller.decide({ bar: 8, songSeconds: 16 }).level, 3);
+  controller.recordJudgement("miss");
+  assert.equal(controller.decide({ bar: 16, songSeconds: 32 }).level, 3);
+  const [pooled] = controller.getSnapshot().sections;
+  assert.equal(pooled.longestMissRun, 6);
+  assert.equal(pooled.singleLevel, null);
+  assert.equal(pooled.stars, (5 * 4 + 3) / 6);
+}
+{
   // Step up blocked by a combo break longer than 3 misses.
   const controller = createDifficultyController({ rating: settledAt(5.5), sessionMinutesAtStart: 2, firstSongOfSession: true });
   half(controller, 4, 1); half(controller, 8, 1);
