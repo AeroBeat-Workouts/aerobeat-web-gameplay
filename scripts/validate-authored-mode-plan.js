@@ -96,7 +96,9 @@ for (const hitBoxing of [true, false]) {
   const combos = () => game.getSnapshot().scorePartitions.map(p => p.combo);
   assert.deepEqual(combos(), [8]);
   send(game, 3000);
-  assert.deepEqual(combos(), [8]);
+  const incoming = game.getSnapshot().scorePartitions.find(p => p.variantId === boxing.variantId);
+  assert.ok(incoming, "HUD needs the incoming chart before its first judgement");
+  assert.deepEqual([incoming.combo, incoming.maxCombo, incoming.score, incoming.hits, incoming.misses], [8, 8, 0, 0, 0]);
   if (hitBoxing) play(game, 3016, 6992);
   else send(game, 6992);
   assert.equal(rows(game).at(-1)[1], hitBoxing ? "hit" : "miss");

@@ -475,11 +475,12 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     return cursor;
   }
 
-  /** Restore immutable mode-local configuration; never recalibrate or clear earned truth. @param {number} cursor */
-  function selectAuthoredSegment(cursor) {
+  /** Restore immutable mode-local configuration; never recalibrate or clear earned truth. @param {number} cursor @param {boolean} [liveCut] */
+  function selectAuthoredSegment(cursor, liveCut = false) {
     if (!authoredModePlan) return;
     const segment = authoredModePlan.segments[cursor];
     const configuration = segment.configuration;
+    const switching = cursor !== authoredModeCursor;
     authoredModeCursor = cursor;
     variant = configuration.nextVariant;
     profileIdentity = configuration.nextProfileIdentity;
@@ -491,6 +492,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     shadowVariants = configuration.nextShadowVariants;
     events = segment.events;
     equipmentConfigIdentityValue = authoredEquipmentIdentities.get(String(variant.mode)) ?? null;
+    // The HUD reads the incoming chart at the cut, before its first judgement.
+    if (switching && (liveCut || partitions.size > 0)) commitPartition(scorePartition(variant, profileIdentity, scoringSettings));
     synchronizeKneeHandSequences(true);
   }
 
@@ -515,7 +518,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null;
       consumedActions.clear(); consumedGuardPunchWindows.clear(); shadowConsumed.clear(); activeIds.clear();
       frameEquipmentPoses = new Map();
-      selectAuthoredSegment(authoredModeCursor + 1);
+      selectAuthoredSegment(authoredModeCursor + 1, true);
     }
   }
 
