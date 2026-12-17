@@ -34,8 +34,8 @@ function configured(overrides = {}) {
   game.configureAuthoredModePlan({ ...configuration(), ...overrides });
   return game;
 }
-function ready(headingPlan = null) {
-  const game = configured();
+function ready(headingPlan = null, overrides = {}) {
+  const game = configured(overrides);
   if (headingPlan) game.configureAuthoredHeadingPlan(headingPlan);
   game.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
   assert.equal(game.requestStart(0).accepted, true);
@@ -44,8 +44,9 @@ function ready(headingPlan = null) {
   return game;
 }
 const modeAt = (t) => t < 3000 || t >= 7000 ? "flow" : "boxing";
-function wristAt(t) {
-  for (const center of [1000, 5000, 9000]) if (Math.abs(t - center) <= 120) return [3 - 2 * Math.min(1, (t - center + 120) / 120), 1];
+const feverCenters = [180, 430, 680, 930, 1180, 1430, 1680, 1930];
+function wristAt(t, centers = [1000, 5000, 9000]) {
+  for (const center of centers) if (Math.abs(t - center) <= 120) return [3 - 2 * Math.min(1, (t - center + 120) / 120), 1];
   return [3, 1];
 }
 function send(game, songMs, mode = modeAt(songMs), identity = identities[mode], wallMs = songMs) {
@@ -80,6 +81,37 @@ const initialSource = JSON.stringify(configuration());
   assert.equal(partitions.find(p => p.variantId === flow.variantId).equipmentConfigIdentity.value, identities.flow.value);
   assert.equal(partitions.find(p => p.variantId === boxing.variantId).equipmentConfigIdentity.value, identities.boxing.value);
   assert.equal(JSON.stringify(configuration()), initialSource, "authored source charts and plan stay unchanged");
+  game.destroy();
+}
+
+// Earn ×8 in Flow, then either hit or miss the Boxing note before returning.
+for (const hitBoxing of [true, false]) {
+  const game = ready(null, { flowConfiguration: { ...flowConfiguration, resolvedEvents: [
+    ...feverCenters.map(t => event(flow, `flow-${t}`, t)), event(flow, "flow-last", 9000)
+  ] } });
+  for (let t = 4; t < 2999; t += 16) {
+    const sample = evidence(`frame-${t}`, t, wristAt(t, feverCenters));
+    game.advance({ timestampMs: t, clock: clock(t, true), input: input(sample), equipmentPoses: poses(sample, "flow") });
+  }
+  const combos = () => game.getSnapshot().scorePartitions.map(p => p.combo);
+  assert.deepEqual(combos(), [8]);
+  send(game, 3000);
+  assert.deepEqual(combos(), [8]);
+  if (hitBoxing) play(game, 3016, 6992);
+  else send(game, 6992);
+  assert.equal(rows(game).at(-1)[1], hitBoxing ? "hit" : "miss");
+  const streak = hitBoxing ? 9 : 0;
+  assert.deepEqual(combos(), [streak, streak]);
+  send(game, 7000);
+  assert.deepEqual(combos(), [streak, streak]);
+  play(game, 7016, 10100);
+  assert.deepEqual(combos(), [streak + 1, streak + 1]);
+  const [flowScore, boxingScore] = game.getScorePartitions();
+  assert.equal(flowScore.score, 2900 + (hitBoxing ? 800 : 100));
+  assert.equal(boxingScore.score, hitBoxing ? 800 : 0);
+  assert.deepEqual([flowScore.maxCombo, boxingScore.maxCombo], hitBoxing ? [10, 10] : [8, 8]);
+  game.pause(10200);
+  assert.deepEqual(game.getScorePartitions(), [flowScore, boxingScore]);
   game.destroy();
 }
 

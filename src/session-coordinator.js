@@ -1831,7 +1831,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (!variant) return;
     if (variant.rulesetId === FLOW_COLLIDER_RULESET) { pendingHazardBreak = true; pendingObstacleContacts += 1; return; }
     const current = scorePartition(liveSwapScoreVariant ?? variant, profileIdentity, scoringSettings); const next = { ...current, combo: 0, obstacleContacts: Number(current.obstacleContacts ?? 0) + 1 };
-    partitions.set(String(current.partitionId), Object.freeze(next));
+    commitPartition(next);
   }
 
   /** @param {readonly DataRecord[]} obstacles */
@@ -2112,7 +2112,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function applyPendingColliderHazards() {
     if (!pendingHazardBreak || !variant) return;
     const current = scorePartition(liveSwapScoreVariant ?? variant, profileIdentity, scoringSettings);
-    partitions.set(String(current.partitionId), Object.freeze({ ...current, combo: 0, bombContacts: Number(current.bombContacts ?? 0) + pendingBombContacts, obstacleContacts: Number(current.obstacleContacts ?? 0) + pendingObstacleContacts }));
+    commitPartition({ ...current, combo: 0, bombContacts: Number(current.bombContacts ?? 0) + pendingBombContacts, obstacleContacts: Number(current.obstacleContacts ?? 0) + pendingObstacleContacts });
     pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0;
   }
 
@@ -2479,7 +2479,6 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function updateScore(tier, scoreVariant, scoreProfile, settings, colliderSettings) {
     const resolvedColliderSettings = isBoxingColliderRuleset(scoreVariant.rulesetId) ? boxingColliderSettings : colliderSettings;
-    const key = scorePartitionKey(scoreVariant, scoreProfile, settings, resolvedColliderSettings, equipmentConfigIdentityValue, kneeColliderSettings) + (sessionInputKind === "xr" ? "|input:xr" : "");
     const current = scorePartition(scoreVariant, scoreProfile, settings, resolvedColliderSettings);
     const next = { ...current };
     if (tier === "miss") { next.misses += 1; next.combo = 0; }
@@ -2490,7 +2489,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       next.maxCombo = Math.max(next.maxCombo, next.combo);
     }
     else next.ignored += 1;
+    commitPartition(next);
+  }
+
+  /** Mixed has one live streak, but each chart keeps its own points and outcomes. @param {DataRecord} next */
+  function commitPartition(next) {
+    const key = String(next.partitionId);
     partitions.set(key, Object.freeze(next));
+    if (!authoredModePlan) return;
+    for (const [id, other] of partitions) {
+      if (id !== key && other.combo !== next.combo) {
+        partitions.set(id, Object.freeze({ ...other, combo: next.combo, maxCombo: next.maxCombo }));
+      }
+    }
   }
 
   /** @param {DataRecord} scoreVariant @param {DataRecord} scoreProfile @param {DataRecord} settings @param {DataRecord} [colliderSettings] */
@@ -2503,7 +2514,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const boxingIdentity = isBoxingColliderRuleset(scoreVariant.rulesetId) ? boxingColliderSettingsIdentity(resolvedColliderSettings) : null;
     const kneeIdentity = scoreVariant.rulesetId === BOXING_KNEE_RULESET ? kneeColliderSettingsIdentity(kneeColliderSettings) : null;
     const equipmentIdentity = !colliderRuleset || equipmentConfigIdentityValue === null ? null : Object.freeze({ schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: equipmentConfigIdentityValue });
-    return partitions.get(key) ?? Object.freeze({ partitionId: key, variantId: scoreVariant.variantId, chartId: scoreVariant.chartId, rulesetId: scoreVariant.rulesetId, recipeId: scoreVariant.recipeId, modifierIds: scoreVariant.modifierIds, mapHash: scoreVariant.mapHash, scoreIdentityHash: scoreVariant.scoreIdentityHash, profileId: scoreProfile.profileId, profileVersion: scoreProfile.profileVersion, profileHash: scoreProfile.contentHash, profileClass: scoreProfile.class, regenerationRequired: scoreProfile.regenerationRequired, scoringSettings: settings, scoringSettingsIdentity: scoreSettingsIdentity(settings), ...(equipmentIdentity === null ? {} : { equipmentConfigIdentity: equipmentIdentity }), ...(colliderIdentity === null ? {} : { flowColliderSettingsIdentity: colliderIdentity, bombContacts: 0 }), ...(boxingIdentity === null ? {} : { boxingColliderSettingsIdentity: boxingIdentity }), ...(kneeIdentity === null ? {} : { kneeColliderSettingsIdentity: kneeIdentity }), ranked: colliderRuleset ? false : scoreVariant.ranked === true, localOnly: true, hits: 0, misses: 0, ignored: 0, obstacleContacts: 0, score: 0, maxCombo: 0, combo: 0 });
+    if (partitions.has(key)) return partitions.get(key);
+    const streak = authoredModePlan ? partitions.values().next().value : null;
+    return Object.freeze({ partitionId: key, variantId: scoreVariant.variantId, chartId: scoreVariant.chartId, rulesetId: scoreVariant.rulesetId, recipeId: scoreVariant.recipeId, modifierIds: scoreVariant.modifierIds, mapHash: scoreVariant.mapHash, scoreIdentityHash: scoreVariant.scoreIdentityHash, profileId: scoreProfile.profileId, profileVersion: scoreProfile.profileVersion, profileHash: scoreProfile.contentHash, profileClass: scoreProfile.class, regenerationRequired: scoreProfile.regenerationRequired, scoringSettings: settings, scoringSettingsIdentity: scoreSettingsIdentity(settings), ...(equipmentIdentity === null ? {} : { equipmentConfigIdentity: equipmentIdentity }), ...(colliderIdentity === null ? {} : { flowColliderSettingsIdentity: colliderIdentity, bombContacts: 0 }), ...(boxingIdentity === null ? {} : { boxingColliderSettingsIdentity: boxingIdentity }), ...(kneeIdentity === null ? {} : { kneeColliderSettingsIdentity: kneeIdentity }), ranked: colliderRuleset ? false : scoreVariant.ranked === true, localOnly: true, hits: 0, misses: 0, ignored: 0, obstacleContacts: 0, score: 0, maxCombo: streak?.maxCombo ?? 0, combo: streak?.combo ?? 0 });
   }
 
   /** @param {DataRecord} event @returns {readonly string[]} */
