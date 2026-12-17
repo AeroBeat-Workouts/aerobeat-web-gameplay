@@ -77,6 +77,8 @@ Collider evaluation is pinned by `equipmentPoseContractsCommit` to `aerobeat-web
 
 ## Authored Mixed mode (isolated integration API)
 
+While Mixed is playing, `applyAuthoredChartSwap({ flowConfiguration, boxingConfiguration, switchAtMs, spawnLeadMs })` replaces the segments starting at an exact mode cut strictly beyond the current song time plus the positive spawn lead. Supply both complete sibling configurations with unchanged settings. The coordinator keeps the mode and heading schedules, equipment, current segment and earlier judgements. It returns a snapshot synchronously; the selected variant changes at the cut. Invalid requests throw without changing the run, including duplicate selected IDs and active windows touching a mode or heading cut.
+
 `configureAuthoredModePlan({ plan, flowConfiguration, boxingConfiguration, equipmentConfigIdentities }, options?)` configures a run before it starts. `plan` is the validated Mixed record from the shared musical planner: `variant: "mixed"`, `initialState.mode`, and ordinal `transitions` with `cueTimeMs`, `cutTimeMs` and `state.mode`. The two configurations have the existing `configureContent` shape and must belong to the same package. Existing configuration options are supported.
 
 Supply `equipmentConfigIdentities: { flow, boxing }` using the actual canonical equipment identity records for both modes. A late audio frame can skip an entire mode segment; its expired notes still need the correct scoring identity. First-entry and returning equipment must match the prebound mode identity. Ordinary single-mode configuration retains its existing first-pose locking behavior.

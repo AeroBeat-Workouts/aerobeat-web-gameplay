@@ -34,8 +34,7 @@ function configured(overrides = {}) {
   game.configureAuthoredModePlan({ ...configuration(), ...overrides });
   return game;
 }
-function ready(headingPlan = null) {
-  const game = configured();
+function ready(headingPlan = null, game = configured()) {
   if (headingPlan) game.configureAuthoredHeadingPlan(headingPlan);
   game.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
   assert.equal(game.requestStart(0).accepted, true);
@@ -616,4 +615,74 @@ function laneTurns(positions = [1, 3, 12, 11, 9, 12], firstCut = 3000) {
   game.configureContent(flowConfiguration); assert.equal(heading(game), null);
   game.destroy();
 }
-console.log("Authored Mixed and heading coordinator checks passed: hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, cue durations, legacy ninety/full-circle routes and lane-turns signed30/60/90 with variable warnings.");
+// Auto changes future charts, never the locked Mixed or 360 schedule.
+{
+  const nextFlow = { ...flow, variantId: "flow-next", chartId: "flow-chart-next", mapHash: hash("1"), scoreIdentityHash: hash("1") };
+  const nextBoxing = { ...boxing, variantId: "boxing-next", chartId: "boxing-chart-next", mapHash: hash("2"), scoreIdentityHash: hash("2") };
+  const swap = {
+    switchAtMs: 3000, spawnLeadMs: 1499,
+    flowConfiguration: { ...flowConfiguration, selectedVariant: nextFlow, resolvedEvents: [event(nextFlow, "past", 1000), event(nextFlow, "new-flow", 9000)] },
+    boxingConfiguration: { ...boxingConfiguration, selectedVariant: nextBoxing, resolvedEvents: [event(nextBoxing, "new-boxing", 5000)] }
+  };
+  const route = fullCircle(12, "authored", 4000);
+  const game = ready(route);
+  play(game, 4, 1492);
+  send(game, 1500);
+  const before = game.getSnapshot();
+  const earned = game.getScorePartitions();
+  assert.deepEqual(rows(game), [["flow-first", "hit"]]);
+  const after = game.applyAuthoredChartSwap(swap);
+  assert.equal(after, game.getSnapshot());
+  for (const key of ["session", "selectedVariant", "authoredModePlan", "authoredHeadingPlan", "judgements", "scoringSettings", "profileIdentity"]) assert.deepEqual(after[key], before[key], key);
+  assert.deepEqual(game.getScorePartitions(), earned);
+  play(game, 1516, 2999);
+  send(game, 2999);
+  assert.equal(game.getSnapshot().selectedVariant.variantId, flow.variantId);
+  send(game, 3000);
+  assert.equal(game.getSnapshot().selectedVariant.variantId, nextBoxing.variantId);
+  assert.equal(heading(game).cursor, 0);
+  play(game, 3016, 6992);
+  assert.equal(heading(game).cursor, 1);
+  send(game, 7000);
+  assert.equal(game.getSnapshot().selectedVariant.variantId, nextFlow.variantId);
+  play(game, 7016, 10100);
+  assert.equal(heading(game).cursor, 2);
+  assert.deepEqual(rows(game), [["flow-first", "hit"], ["new-boxing", "hit"], ["new-flow", "hit"]]);
+  assert.deepEqual(game.getJudgements()[0], before.judgements[0]);
+  for (const partition of game.getScorePartitions()) {
+    assert.deepEqual(partition.equipmentConfigIdentity, partition.rulesetId === boxing.rulesetId ? identities.boxing : identities.flow);
+    assert.deepEqual(partition.scoringSettings, before.scoringSettings);
+  }
+  game.destroy();
+
+  function refuse(target, changes, reason) {
+    const snapshot = target.getSnapshot(), scores = target.getScorePartitions();
+    assert.throws(() => target.applyAuthoredChartSwap({ ...swap, ...changes }), reason);
+    assert.equal(target.getSnapshot(), snapshot, reason);
+    assert.deepEqual(target.getScorePartitions(), scores, reason);
+  }
+  const original = ready(route);
+  play(original, 4, 1492);
+  send(original, 1500);
+  refuse(original, { spawnLeadMs: 1500 }, "exact lead boundary");
+  refuse(original, { spawnLeadMs: 1501 }, "inside lead");
+  refuse(original, { switchAtMs: 3001 }, "not a mode cut");
+  refuse(original, { switchAtMs: 4000 }, "heading-only cut");
+  refuse(original, { flowConfiguration: { ...swap.flowConfiguration, scoringSettings: { hitPoints: 2, missPenalty: 0, comboBonusPerHit: 0 } } }, "changed scoring");
+  for (const [id, time] of [["mode-overlap", 3000], ["heading-overlap", 4000], ["flow-first", 5000]]) {
+    refuse(original, { boxingConfiguration: { ...swap.boxingConfiguration, resolvedEvents: [event(nextBoxing, id, time)] } }, `unsafe or retained ID: ${id}`);
+  }
+  // A stale future segment would not necessarily show in the current snapshot.
+  play(original, 1516, 10100);
+  assert.deepEqual(rows(original), [["flow-first", "hit"], ["boxing-middle", "hit"], ["flow-last", "hit"]]);
+  original.destroy();
+  const paused = ready();
+  paused.pause(4);
+  refuse(paused, {}, "paused Mixed");
+  paused.destroy();
+  const single = configured();
+  single.configureContent(flowConfiguration);
+  refuse(ready(null, single), {}, "playing single mode");
+  single.destroy();
+}
+console.log("Authored Mixed and heading coordinator checks passed: live chart swaps, hits/partitions, cuts/history reset, strict admission, full-demand safety, skipped misses, seek/restart, cue durations, legacy ninety/full-circle routes and lane-turns signed30/60/90 with variable warnings.");

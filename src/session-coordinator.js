@@ -251,6 +251,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     seekAndPlay,
     applyFutureContent,
     applyLiveChartSwap,
+    applyAuthoredChartSwap,
     setActiveEventIds,
     setLeaseSnapshot,
     stop,
@@ -287,11 +288,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const { nextPackageId, nextVariant, nextEvents, nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings, nextObstaclesEnabled, nextShadowVariants } = configuration;
     const nextContentGeneration = contentGeneration + 1;
     const nextEventTruth = bindEventTruth(nextEvents, nextPackageId, nextContentGeneration, nextVariant, nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings);
-    if (nextAuthoredPlan) for (const segment of nextAuthoredPlan.segments) {
-      const c = segment.configuration;
-      const truth = makeEventTruth(c.nextPackageId, nextContentGeneration, c.nextVariant, c.nextProfileIdentity, c.nextScoringSettings, c.nextFlowColliderSettings, c.nextBoxingColliderSettings, c.nextKneeColliderSettings);
-      for (const event of segment.events) nextEventTruth.set(event, truth);
-    }
+    if (nextAuthoredPlan) bindAuthoredTruth(nextEventTruth, nextAuthoredPlan.segments, nextContentGeneration);
     authoredHeadingPlan = null;
     authoredHeadingCursor = 0;
     authoredModePlan = nextAuthoredPlan;
@@ -344,9 +341,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (plan.variant !== "mixed" || initial.mode !== "flow" || !Array.isArray(plan.transitions)) throw gameplayError("authored_mode_plan_invalid", "Expected a Mixed plan starting in Flow");
     const cueDurationMs = Object.hasOwn(plan, "cueDurationMs") ? requireNonNegativeNumber(plan.cueDurationMs, "authored_mode_plan_invalid") : null;
     if (cueDurationMs === 0) throw gameplayError("authored_mode_plan_invalid", "Cue duration must be positive");
-    const flow = normalizeContentConfiguration(source.flowConfiguration);
-    const boxing = normalizeContentConfiguration(source.boxingConfiguration);
-    if (flow.nextVariant.mode !== "flow" || boxing.nextVariant.mode !== "boxing" || flow.nextPackageId !== boxing.nextPackageId) throw gameplayError("authored_mode_plan_invalid", "Authored charts must share a package and have the correct modes");
+    const { flow, boxing } = normalizeAuthoredPair(source);
     const cuts = [];
     const ids = new Set();
     let previousCut = -1;
@@ -363,9 +358,28 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (ids.has(id) || cut <= previousCut || cue > cut || (cueDurationMs !== null && (cue >= cut || Math.abs(cut - cue - cueDurationMs) > 1e-6)) || (transition.sourceCandidateKind !== "section" && transition.sourceCandidateKind !== "drop" && transition.sourceCandidateKind !== "authored") || nextState.mode !== nextMode) throw gameplayError("authored_mode_plan_invalid", "Expected unique chronological alternating mode cuts");
       ids.add(id); cuts.push(cut); previousCut = cut; mode = nextMode;
     }
-    const selectedIds = new Set();
-    const segments = [];
-    for (let index = 0; index <= cuts.length; index += 1) {
+    const segments = authoredSegments(flow, boxing, cuts);
+    return configureNormalizedContent(flow, nextOptions, { plan, equipmentConfigIdentities, segments });
+  }
+
+  /** @param {DataRecord} current @param {DataRecord} nextVariant */
+  function assertSiblingVariant(current, nextVariant) {
+    if (nextVariant.mode !== current.mode || nextVariant.rulesetId !== current.rulesetId || nextVariant.recipeId !== current.recipeId || canonicalIds(nextVariant.modifierIds) !== canonicalIds(current.modifierIds)) throw gameplayError("live_chart_swap_variant_mismatch", "Live chart swaps keep the mode, ruleset and modifiers of the run");
+  }
+
+  /** @param {DataRecord} source */
+  function normalizeAuthoredPair(source) {
+    const flow = normalizeContentConfiguration(source.flowConfiguration);
+    const boxing = normalizeContentConfiguration(source.boxingConfiguration);
+    if (flow.nextVariant.mode !== "flow" || boxing.nextVariant.mode !== "boxing" || flow.nextPackageId !== boxing.nextPackageId) throw gameplayError("authored_mode_plan_invalid", "Authored charts must share a package and have the correct modes");
+    return { flow, boxing };
+  }
+
+  /** @param {ReturnType<typeof normalizeContentConfiguration>} flow @param {typeof flow} boxing @param {number[]} cuts @param {NonNullable<typeof authoredModePlan>["segments"]} retained */
+  function authoredSegments(flow, boxing, cuts, retained = []) {
+    const selectedIds = new Set(retained.flatMap(segment => segment.events.map(event => String(event.eventId))));
+    const segments = [...retained];
+    for (let index = retained.length; index <= cuts.length; index += 1) {
       const configuration = index % 2 === 0 ? flow : boxing;
       const startMs = index === 0 ? 0 : cuts[index - 1];
       const endMs = cuts[index] ?? Infinity;
@@ -379,7 +393,66 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       segments.push(Object.freeze({ startMs, endMs, configuration, events: Object.freeze(selected) }));
     }
     if (selectedIds.size > 100000) throw gameplayError("content_events_invalid", "Authored content exceeds the event limit");
-    return configureNormalizedContent(flow, nextOptions, { plan, equipmentConfigIdentities, segments: Object.freeze(segments) });
+    return Object.freeze(segments);
+  }
+
+  /** @param {typeof eventTruth} target @param {NonNullable<typeof authoredModePlan>["segments"]} segments @param {number} revision */
+  function bindAuthoredTruth(target, segments, revision) {
+    for (const segment of segments) {
+      const c = segment.configuration;
+      const truth = makeEventTruth(c.nextPackageId, revision, c.nextVariant, c.nextProfileIdentity, c.nextScoringSettings, c.nextFlowColliderSettings, c.nextBoxingColliderSettings, c.nextKneeColliderSettings);
+      for (const event of segment.events) target.set(event, truth);
+    }
+  }
+
+  /** @param {readonly {events:readonly DataRecord[],configuration:Parameters<typeof authoredEventSpan>[1]}[]} segments @param {number[]} cuts */
+  function validateHeadingCuts(segments, cuts) {
+    for (const segment of segments) for (const event of segment.events) {
+      const span = authoredEventSpan(event, segment.configuration);
+      if (cuts.some((cut) => cut >= span.startMs && cut <= span.endMs)) throw gameplayError("authored_heading_cut_unsafe", "A heading cut intersects a selected event's full active or late-judgement span");
+    }
+  }
+
+  /** Replace only the unspawned suffix of a playing Mixed run. Returns the snapshot or throws before committing.
+   * @param {{flowConfiguration:DataRecord, boxingConfiguration:DataRecord, switchAtMs:number, spawnLeadMs:number}} value */
+  function applyAuthoredChartSwap(value) {
+    assertConfigured();
+    if (state !== "playing" || !authoredModePlan) throw gameplayError("live_chart_swap_not_running", "Authored swaps require a playing Mixed run");
+    const source = requireDataRecordFields(value, "live_chart_swap_invalid", ["flowConfiguration", "boxingConfiguration", "switchAtMs", "spawnLeadMs"]);
+    const switchAtMs = requireNonNegativeNumber(source.switchAtMs, "live_chart_swap_invalid");
+    const lead = positiveNumber(source.spawnLeadMs, "live_chart_swap_invalid");
+    if (switchAtMs <= timelinePositionMs + lead) throw gameplayError("live_chart_swap_inside_lead_window", "The cut must be beyond the spawn lead");
+    const previous = authoredModePlan.segments;
+    const cuts = previous.slice(1).map(segment => segment.startMs);
+    const first = cuts.indexOf(switchAtMs) + 1;
+    if (first <= authoredModeCursor) throw gameplayError("live_chart_swap_invalid", "Expected an exact future mode cut");
+    const { flow, boxing } = normalizeAuthoredPair(source);
+    for (const [index, next] of [flow, boxing].entries()) {
+      const locked = previous[index].configuration;
+      assertSiblingVariant(locked.nextVariant, next.nextVariant);
+      if (JSON.stringify(authoredSettings(locked)) !== JSON.stringify(authoredSettings(next))) throw gameplayError("live_chart_swap_settings_mismatch", "Mixed swaps keep all run settings");
+    }
+    const retained = previous.slice(0, first);
+    const segments = authoredSegments(flow, boxing, cuts, retained);
+    const incoming = segments.slice(first);
+    if (authoredHeadingPlan) validateHeadingCuts(incoming, /** @type {readonly DataRecord[]} */ (authoredHeadingPlan.transitions).map(entry => Number(entry.cutTimeMs)));
+    const fromChartId = previous[first].configuration.nextVariant.chartId;
+    const toChartId = incoming[0].configuration.nextVariant.chartId;
+    if (previous[first].configuration.nextVariant.variantId === incoming[0].configuration.nextVariant.variantId) throw gameplayError("live_chart_swap_same_chart", "Expected a sibling at the mode cut");
+    const keptEvents = retained.reduce((count, segment) => count + segment.events.length, 0);
+    const incomingEvents = incoming.reduce((count, segment) => count + segment.events.length, 0);
+    bindAuthoredTruth(eventTruth, incoming, contentGeneration + 1);
+    authoredModePlan = { ...authoredModePlan, segments };
+    chartSwaps.push(Object.freeze({ switchAtMs, timelinePositionMs, fromChartId, toChartId, toPackageId: flow.nextPackageId, keptEvents, incomingEvents }));
+    contentGeneration += 1;
+    generation += 1;
+    publish(null);
+    return snapshot;
+  }
+
+  /** @param {ReturnType<typeof normalizeContentConfiguration>} configuration */
+  function authoredSettings({ nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings, nextObstaclesEnabled, nextShadowVariants }) {
+    return [nextProfileIdentity, nextScoringSettings, nextFlowColliderSettings, nextBoxingColliderSettings, nextKneeColliderSettings, nextObstaclesEnabled, nextShadowVariants];
   }
 
   /** Configure the closed planner's optional heading plan after content/Mixed, before start. @param {unknown} value */
@@ -438,10 +511,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // Use only selected immutable events. Other-mode events outside Mixed's
     // selected segments are not demands made of this athlete.
     const segments = authoredModePlan?.segments ?? [{ events, configuration: { nextVariant: /** @type {DataRecord} */ (variant), nextFlowColliderSettings: flowColliderSettings, nextBoxingColliderSettings: boxingColliderSettings } }];
-    for (const segment of segments) for (const event of segment.events) {
-      const span = authoredEventSpan(event, segment.configuration);
-      if (cuts.some((cut) => cut >= span.startMs && cut <= span.endMs)) throw gameplayError("authored_heading_cut_unsafe", "A heading cut intersects a selected event's full active or late-judgement span");
-    }
+    validateHeadingCuts(segments, cuts);
     authoredHeadingPlan = plan;
     authoredHeadingCursor = headingCursorAt(timelinePositionMs);
     publish(null);
@@ -1025,7 +1095,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const current = /** @type {DataRecord} */ (variant);
     const nextVariant = normalizeVariant(source.selectedVariant);
     if (nextVariant.variantId === current.variantId) throw gameplayError("live_chart_swap_same_chart", "Live chart swaps need a different sibling chart");
-    if (nextVariant.mode !== current.mode || nextVariant.rulesetId !== current.rulesetId || nextVariant.recipeId !== current.recipeId || canonicalIds(nextVariant.modifierIds) !== canonicalIds(current.modifierIds)) throw gameplayError("live_chart_swap_variant_mismatch", "Live chart swaps keep the mode, ruleset and modifiers of the run");
+    assertSiblingVariant(current, nextVariant);
     const settingsMismatch =
       (source.profileIdentity !== undefined && JSON.stringify(normalizeProfile(source.profileIdentity)) !== JSON.stringify(profileIdentity)) ||
       (source.scoringSettings !== undefined && scoreSettingsIdentity(normalizeScoringSettings(source.scoringSettings)) !== scoreSettingsIdentity(scoringSettings)) ||
