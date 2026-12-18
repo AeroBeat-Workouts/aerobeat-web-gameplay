@@ -109,7 +109,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
   let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. */
-  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
+  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, punchLookbackMs = 120, punchMinSpeedWuPerS = 3, punchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
@@ -1343,32 +1343,34 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function frameReprojector() { return sessionInputKind === "xr" ? undefined : reprojectEquipmentPose; }
 
   /**
-   * VR Boxing punch check (input "xr" only). Around a contact the glove must move at least
-   * xrPunchMinSpeedWuPerS (~1.1 m/s at a 0.38 m cell) and mostly along the punch: forward (-Z) for
+   * Boxing Play punch check. Around a contact the glove must move at least
+   * punchMinSpeedWuPerS (~1.1 m/s at a 0.38 m cell) and, in XR, mostly along the punch: forward (-Z) for
    * straights, inward toward the body midline for hooks (share 0.4), upward for uppercuts. Velocity is taken over
-   * +/-40 ms of the measured 3D pose history, at the contact or up to xrPunchLookbackMs before it:
+   * +/-40 ms of the measured 3D pose history, at the contact or up to punchLookbackMs before it:
    * a hook or uppercut that reaches the target late in its arc is already braking there (Quest
    * playtest: hooks never connected), but it was a fast, well-aimed punch just before. A glove held
    * still in the target never qualifies.
    * @param {string} action @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} contactMs
    */
-  function xrPunchQualifies(action, history, contactMs) {
-    for (let back = 0; back <= xrPunchLookbackMs; back += 40) if (xrPunchQualifiesAt(action, history, contactMs - back)) return true;
+  function punchQualifies(action, history, contactMs) {
+    for (let back = 0; back <= punchLookbackMs; back += 40) if (punchQualifiesAt(action, history, contactMs - back)) return true;
     return false;
   }
   /** @param {string} action @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} contactMs */
-  function xrPunchQualifiesAt(action, history, contactMs) {
+  function punchQualifiesAt(action, history, contactMs) {
     if (history.length < 2) return false;
     const from = Math.max(history[0].t, contactMs - 40), to = Math.min(history[history.length - 1].t, contactMs + 40);
     if (!(to > from)) return false;
     const a = resolvePoseAnchorAt(history, from), b = resolvePoseAnchorAt(history, to), dt = (to - from) / 1000;
     const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt, vz = (b.z - a.z) / dt, speed = Math.hypot(vx, vy, vz);
-    if (!(speed >= xrPunchMinSpeedWuPerS)) return false;
+    // Camera wrists lie on Z=0. Use planar speed; authored direction is checked at contact.
+    if (sessionInputKind === "camera") return Math.hypot(vx, vy) >= punchMinSpeedWuPerS;
+    if (!(speed >= punchMinSpeedWuPerS)) return false;
     const family = action.slice(0, action.indexOf("_")), side = action.endsWith("_left") ? "left" : "right";
     const along = family === "straight" ? -vz : family === "uppercut" ? vy : side === "left" ? vx : -vx;
     // 0.1.1 (m5ix.23): hooks are judged by direction only (own-side target, no start cell): the
     // inward component must reach boxingHookInwardShare (0.4) of the glove speed; forward motion is allowed.
-    return along >= (family === "hook" ? xrHookInwardShare : xrPunchDirectionShare) * speed;
+    return along >= (family === "hook" ? xrHookInwardShare : punchDirectionShare) * speed;
   }
 
   function anchorDepthAccepted(z) { return sessionInputKind === "xr" ? Number.isFinite(z) && Math.abs(z) <= 4 : Math.abs(z) <= equipmentPoseAnchorEpsilonWu; }
@@ -2188,7 +2190,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : undefined);
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" || sessionPurpose === "play" || recordedPlayReplay ? (contactMs) => punchQualifies(action, poseHistory, contactMs) : undefined);
 
         if (swept === null) continue;
         // VR: the swept test already required a real punch (not a held hand) at the contact it returns.
