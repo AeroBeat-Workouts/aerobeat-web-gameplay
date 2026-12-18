@@ -38,6 +38,8 @@ function send(c, ms, sx = 1.5, sy = 1, ended = false, tracked = true, durationMs
   if (!tracked) sample.anchors = sample.anchors.filter((a) => a.anchor !== "nose");
   const selected = c.getSnapshot().selectedVariant;
   const mode = selected.mode;
+  // Alternate extension and return on the 100 ms samples instead of parking on the note.
+  if (mode === "boxing" && ms % 200 < 100) sample.anchors.find(a => a.anchor === "left_wrist").x = .25;
   const equipmentPoses = ["left_wrist", "right_wrist"].map((role) => {
     const wrist = sample.anchors.find((a) => a.anchor === role);
     assert.ok(wrist);

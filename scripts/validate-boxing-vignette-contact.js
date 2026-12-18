@@ -194,7 +194,7 @@ function send(c, songMs, sx, sy, frameId) {
   send(c, 1200, 2, 1.5, "b12sc-2");
   // Punch the note: left wrist into the placement-5 target at song 2000.
   const punch = evidence("b12sc-3", 1950, 2, 1.5);
-  punch.anchors.find((entry) => entry.anchor === "left_wrist").x = (1 + 0.5) / 4;
+  punch.anchors.find((entry) => entry.anchor === "left_wrist").x = (0 + 0.5) / 4;
   punch.anchors.find((entry) => entry.anchor === "left_wrist").y = (2.5 - 1) / 3;
   c.advance({ timestampMs: 1950, clock: clock(1950, true), input: input(1950, punch), equipmentPoses: equipmentPosesForEvidence(punch) });
   const punchEnd = evidence("b12sc-4", 2000, 2, 1.5);
@@ -342,6 +342,7 @@ function send(c, songMs, sx, sy, frameId) {
     // clock.ended fires; every event is resolved well before that.
     const isTrackEnd = t >= 2900;
     const sample = evidence(`lf7b-${t}`, t, 2.5, 1.5);
+    if (t === 1450 || t === 2450) sample.anchors.find(a => a.anchor === "left_wrist").x = .125;
     c.advance({ timestampMs: t, clock: clock(t, !isTrackEnd, 2900), input: input(t, sample), equipmentPoses: equipmentPosesForEvidence(sample) });
     if (t === 2250) stateAtW2Miss = c.getSnapshot().session.state;
     if (completedAt === null && c.getSnapshot().session.state === "completed") completedAt = t;

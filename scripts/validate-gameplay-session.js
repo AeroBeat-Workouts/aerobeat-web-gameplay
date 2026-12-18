@@ -1712,25 +1712,20 @@ for (const [label, wristX, timeMs] of [
 
   // (a) Core case: straight_right target (2,1) sits at the held right-wrist
   // position. The note window [820,1180] is open when the frozen ticks arrive,
-  // so the note HITS on the first frozen tick (freshness-exempted point
-  // contact scored at the current song position) and EXACTLY ONCE across all
-  // frozen ticks (judgedIds guard; swept contacts stay impossible because the
-  // held segment repeats one source frame / one timestamp).
+  // but repeating one measured frame cannot supply punch motion.
   {
     const c = readyB("hit", [straightRight("fr-hit"), future("fr-hit-future")], bcolVariant);
     sendMeasured(c, 600, [0, 0], [2, 1], "fr-hit-f1");
     assert.equal(c.getJudgements().length, 0, "held position before the window opens does not score");
     sendFrozen(c, 850, 600, [0, 0], [2, 1], 1);
     assert.equal(c.getSnapshot().session.state, "playing", "session stays playing during the freeze");
-    // F4 scores only the current held point at 850ms. Synthetic held samples
-    // cannot backdate this contact or become permanent spline control points.
-    assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result, j.committedTimelinePositionMs, j.timingOffsetMs]), [["fr-hit", "hit", 850, -150]], "frozen on-target fist scores a hit at the current song position");
+    assert.deepEqual(c.getJudgements(), [], "frozen on-target fist cannot score a punch");
     sendFrozen(c, 900, 600, [0, 0], [2, 1], 2);
     sendFrozen(c, 950, 600, [0, 0], [2, 1], 3);
     assert.equal(c.getSnapshot().session.state, "playing", "session stays playing across later frozen ticks");
-    assert.equal(c.getJudgements().length, 1, "a frozen note never hits twice (judgedIds double-hit guard)");
+    assert.equal(c.getJudgements().length, 0, "repeated frozen samples cannot create motion");
     sendFrozen(c, 1200, 600, [0, 0], [2, 1], 4);
-    assert.equal(c.getJudgements().length, 1, "no synthetic miss after a frozen hit");
+    assert.equal(c.getJudgements().length, 0, "held glove stays pending until the normal miss deadline");
     assert.equal(c.getSnapshot().session.state, "playing");
   }
 
@@ -1806,7 +1801,10 @@ for (const [label, wristX, timeMs] of [
     assert.equal(c.getJudgements().length, 0, "rejected frozen frame leaves judgement truth unchanged");
     assert.equal(c.getSnapshot().session.state, "playing");
     sendFrozen(c, 900, 600, [0, 0], [2, 1], 2);
-    assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result]), [["fr-hostile", "hit"]], "the next clean frozen tick still scores");
+    assert.deepEqual(c.getJudgements(), [], "a valid frozen tick still lacks motion");
+    sendMeasured(c, 950, [0, 0], [2.4, 1], "fr-hostile-return");
+    sendMeasured(c, 1000, [0, 0], [2, 1], "fr-hostile-punch");
+    assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result]), [["fr-hostile", "hit"]], "a clean measured punch still scores");
   }
 }
 

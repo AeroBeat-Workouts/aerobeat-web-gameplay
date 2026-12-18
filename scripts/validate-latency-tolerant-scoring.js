@@ -132,7 +132,7 @@ for (const mode of /** @type {const} */ (["boxing", "flow"])) {
   deliver(abandoned, "boxing", 900, 900, [1, 1]);
   idleTo(abandoned, 916, 2300);
   const judgement = abandoned.getJudgements()[0];
-  assert.equal(judgement.result, "hit", "a glove resting on the cell still scores");
+  assert.equal(judgement.result, "miss", "a lone resting glove supplies no punch motion");
 }
 
 // ---------------------------------------------------------------------------
@@ -145,8 +145,9 @@ for (const mode of /** @type {const} */ (["boxing", "flow"])) {
   deliver(coordinator, "boxing", 1016, 1016, [3, 1]);
   assert.doesNotThrow(() => deliver(coordinator, "boxing", 1032, 700, [3, 1]), "an older frame is absorbed, never thrown");
   assert.equal(coordinator.getJudgements().length, 0, "a reordered frame does not judge the note");
-  deliver(coordinator, "boxing", 1048, 1048, [1, 1]);
-  idleTo(coordinator, 1064, 2300);
+  deliver(coordinator, "boxing", 1048, 1048, [2, 1]);
+  deliver(coordinator, "boxing", 1064, 1064, [1, 1]);
+  idleTo(coordinator, 1080, 2300);
   const judgements = coordinator.getJudgements();
   assert.equal(judgements.length, 1, "the note is judged exactly once after a reordered frame");
   assert.equal(judgements[0].result, "hit", "a correct in-order swing still scores after a reordered frame");
