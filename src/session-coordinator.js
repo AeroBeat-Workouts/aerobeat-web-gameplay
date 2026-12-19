@@ -1343,7 +1343,29 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   function frameReprojector() { return sessionInputKind === "xr" ? undefined : reprojectEquipmentPose; }
 
   /**
-   * Boxing Play punch check. Around a contact the glove must move at least
+   * Camera Play: only measured anchors count. Contact must fall in the second
+   * approach interval or shortly after it, never in an earlier idle overlap.
+   * @param {{x:number,y:number}} target
+   * @param {typeof leftPoseHistory} history
+   * @param {number} contactMs
+   */
+  function cameraPunchQualifies(target, history, contactMs) {
+    const minClosingSpeedWuPerS = 0.25;
+    for (let i = history.length - 1; i >= 2; i--) {
+      const a = history[i - 2], b = history[i - 1], c = history[i];
+      if (c.t < contactMs - punchLookbackMs) break;
+      if (contactMs < b.t || !(a.t < b.t && b.t < c.t)) continue;
+      const start = Math.hypot(a.pose.anchor.x - target.x, a.pose.anchor.y - target.y);
+      const middle = Math.hypot(b.pose.anchor.x - target.x, b.pose.anchor.y - target.y);
+      const end = Math.hypot(c.pose.anchor.x - target.x, c.pose.anchor.y - target.y);
+      if (start - middle > minClosingSpeedWuPerS * (b.t - a.t) / 1000 &&
+          middle - end > minClosingSpeedWuPerS * (c.t - b.t) / 1000) return true;
+    }
+    return false;
+  }
+
+  /**
+   * XR Boxing Play punch check. Around a contact the glove must move at least
    * punchMinSpeedWuPerS (~1.1 m/s at a 0.38 m cell) and, in XR, mostly along the punch: forward (-Z) for
    * straights, inward toward the body midline for hooks (share 0.4), upward for uppercuts. Velocity is taken over
    * +/-40 ms of the measured 3D pose history, at the contact or up to punchLookbackMs before it:
@@ -1363,8 +1385,6 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (!(to > from)) return false;
     const a = resolvePoseAnchorAt(history, from), b = resolvePoseAnchorAt(history, to), dt = (to - from) / 1000;
     const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt, vz = (b.z - a.z) / dt, speed = Math.hypot(vx, vy, vz);
-    // Camera wrists lie on Z=0. Use planar speed; authored direction is checked at contact.
-    if (sessionInputKind === "camera") return Math.hypot(vx, vy) >= punchMinSpeedWuPerS;
     if (!(speed >= punchMinSpeedWuPerS)) return false;
     const family = action.slice(0, action.indexOf("_")), side = action.endsWith("_left") ? "left" : "right";
     const along = family === "straight" ? -vz : family === "uppercut" ? vy : side === "left" ? vx : -vx;
@@ -2190,7 +2210,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" || sessionPurpose === "play" || recordedPlayReplay ? (contactMs) => punchQualifies(action, poseHistory, contactMs) : undefined);
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event,
+          sessionInputKind === "xr" ? (contactMs) => punchQualifies(action, poseHistory, contactMs)
+            : sessionPurpose === "play" || recordedPlayReplay ? (contactMs) => cameraPunchQualifies(target, poseHistory, contactMs) : undefined);
 
         if (swept === null) continue;
         // VR: the swept test already required a real punch (not a held hand) at the contact it returns.

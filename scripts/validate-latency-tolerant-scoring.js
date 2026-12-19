@@ -146,6 +146,7 @@ for (const mode of /** @type {const} */ (["boxing", "flow"])) {
   assert.doesNotThrow(() => deliver(coordinator, "boxing", 1032, 700, [3, 1]), "an older frame is absorbed, never thrown");
   assert.equal(coordinator.getJudgements().length, 0, "a reordered frame does not judge the note");
   deliver(coordinator, "boxing", 1048, 1048, [2, 1]);
+  deliver(coordinator, "boxing", 1056, 1056, [1.5, 1]);
   deliver(coordinator, "boxing", 1064, 1064, [1, 1]);
   idleTo(coordinator, 1080, 2300);
   const judgements = coordinator.getJudgements();
@@ -202,6 +203,7 @@ for (const withPredecessor of [false, true]) {
 for (const mode of ["flow", "boxing"]) {
   for (const gap of ["held", "no_frame", "frozen"]) {
     const coordinator = playing(mode, {}, { resolvedEvents: [note(mode, 1200)] });
+    if (mode === "boxing") deliver(coordinator, mode, 600, 600, [3.3, 1]);
     const sample = evidence("slow-first", 700, [3, 1], [3, 2], [3, 2]);
     const makePoses = (value) => posesForEvidence(value, mode).map((pose) => mode === "flow" ? { ...pose, orientation: { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 } } : pose);
     const firstPoses = makePoses(sample);
@@ -274,12 +276,13 @@ for (const mode of ["flow", "boxing"]) {
       const control = { ...note(mode, center), eventId: `${mode}-direction-control`, sourceEventIds: [`${mode}-direction-control-source`], ...(mode === "flow" ? { direction: "left" } : {}) };
       const coordinator = playing(mode, {}, { resolvedEvents: reverse ? [directed, control] : [directed] });
       const makePoses = (value) => posesForEvidence(value, mode).map((pose) => mode === "flow" ? { ...pose, orientation: { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 } } : pose);
+      if (mode === "boxing") deliver(coordinator, mode, 5650, 5650, [reverse ? 3.49 : -.49, 1]);
       const first = evidence("direction-first", 5750, [reverse ? 3.42 : -.42, 1], [3, 2], [3, 2]);
       coordinator.advance({ timestampMs: 5750, clock: clock(5750, true), input: inputSnapshot(first), equipmentPoses: makePoses(first) });
       for (let wall = 5850; wall < 5750 + cadence; wall += 100) coordinator.advance({ timestampMs: wall, clock: clock(wall, true), input: inputSnapshot(first), equipmentPoses: makePoses(first) });
       assert.equal(coordinator.getJudgements().length, 0, "held off-target frames never score");
       const endpointTime = 5750 + cadence;
-      const endpoint = evidence("direction-second", endpointTime, [reverse ? -.42 : 3.42, 1], [3, 2], [3, 2]);
+      const endpoint = evidence("direction-second", endpointTime, [reverse ? -.42 : mode === "boxing" ? 2 : 3.42, 1], [3, 2], [3, 2]);
       coordinator.advance({ timestampMs: endpointTime, clock: clock(endpointTime, true), input: inputSnapshot(endpoint), equipmentPoses: makePoses(endpoint) });
       const judged = coordinator.getJudgements();
       assert.equal(judged.length, 1, `${mode} ${cadence}ms ${reverse ? "reverse control" : "rightward direction"}: reconstructed default-rule contact scores`);

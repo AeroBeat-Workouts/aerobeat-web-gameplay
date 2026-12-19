@@ -316,7 +316,7 @@ test("global chosen-hand profile scores ordinary events outside reservation and 
     const ordinary = { ...punch(), type: `straight_${hand}`, spatialTarget: { targetCell: hand === "left" ? 5 : 6, acceptedSubcells: [], sourceCell: -1 } };
     const before = { ...ordinary, eventId: "before-reservation", centerTimestampMs: 50 };
     const c = ready([before, action([hand]), ordinary], true, [`one_handed_${hand}`]);
-    for (const t of [40, 50]) send(c, t, t === 40 ? .9 : 1, { onlyHand: hand });
+    for (const [t, y] of [[30, .8], [40, .9], [50, 1]]) send(c, t, y, { onlyHand: hand });
     assert.deepEqual(results(c), [["before-reservation", "hit"]], "global policy works before any metadata reservation");
     assertFutureRow(c, [hand]);
     for (const t of [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]) {
@@ -327,7 +327,7 @@ test("global chosen-hand profile scores ordinary events outside reservation and 
       assert.equal(c.getSnapshot().safety.ready, true);
     }
     assert.deepEqual(results(c), [["before-reservation", "hit"], ["planner-stable-drop-left", "hit"]]);
-    for (const t of [1590, 1600]) send(c, t, t === 1590 ? .9 : 1, { onlyHand: hand });
+    for (const [t, y] of [[1580, .8], [1590, .9], [1600, 1]]) send(c, t, y, { onlyHand: hand });
     assert.deepEqual(results(c), [["before-reservation", "hit"], ["planner-stable-drop-left", "hit"], ["normal-punch", "hit"]]);
     assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
     const partitions = c.getScorePartitions(); assert.equal(partitions.length, 1);
@@ -504,7 +504,7 @@ test("explicit new run clears score/state; pause before preparation does not can
 
 test("normal punch route and non-knee score partition still work", () => {
   for (const knee of [false, true]) {
-    const c = ready([punch()], knee); send(c, 1590, .9); send(c, 1600, 1);
+    const c = ready([punch()], knee); send(c, 1580, .8); send(c, 1590, .9); send(c, 1600, 1);
     assert.deepEqual(results(c), [["normal-punch", "hit"]]);
     assert.deepEqual(c.getScorePartitions()[0].modifierIds, knee ? ["knee_drop_upper_body_v1"] : []);
   }

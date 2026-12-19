@@ -64,6 +64,7 @@ function send(c, songMs, left, right, nose, frameId, options = {}) {
 // Approach horizontally so the height probes exercise geometry independently of speed.
 function probeHeight(game, ms, left, right, nose) {
   send(game, ms - 50, [left[0] - .4, left[1]], right, nose);
+  send(game, ms - 25, [left[0] - .2, left[1]], right, nose);
   return send(game, ms, left, right, nose);
 }
 const judgementsAt = (c) => c.getJudgements().map((j) => [j.eventId, j.result, [...j.diagnostics]]);
@@ -95,12 +96,40 @@ for (const [label, fromMs, toMs, tier, points] of [
   assert.equal(c.getJudgements().length, 1, `${label}: punch scores exactly once`);
 }
 
+// Webcam needs two consecutive approaches, even when a single jump lands squarely.
+for (const [id, xs, hit] of [
+  ["cadence-189", [.89, .945, 1], true],
+  ["single-jump", [0, 1], false],
+  ["slow-first", [.47, .5, 1], false],
+  ["slow-second", [0, .97, 1], false],
+  ["reverse-first", [.6, .5, 1], false],
+  ["reverse-second", [0, .5, .4], false]
+]) {
+  const c = ready([beat(id, 1000, "straight_left", { placement: 5 })]);
+  xs.forEach((x, i) => send(c, 1000 - (xs.length - 1 - i) * 189, [x, 1], [3, 1], [3, 2]));
+  assert.deepEqual(judgementsAt(c), hit ? [[id, "hit", []]] : [], id);
+  if (!hit) {
+    send(c, 2001, [1, 1], [3, 1], [3, 2]);
+    assert.deepEqual(c.getJudgements().map(j => j.result), ["miss"], id);
+  }
+}
+{
+  const c = ready([beat("xr-two-frame", 1000, "hook_left", { placement: 5 })], undefined,
+    { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "xr" });
+  send(c, 900, [0, 1], [3, 1], [3, 2]);
+  assert.deepEqual(c.getJudgements(), []);
+  send(c, 1000, [1, 1], [3, 1], [3, 2]);
+  assert.deepEqual(judgementsAt(c), [["xr-two-frame", "hit", []]], "XR still scores on the second frame");
+}
+
 // Both union directions preserve the existing single-judgement path.
 for (const facing of [false, true]) {
   const c = ready([beat(`union-${facing}`, 1000, "straight_left", { placement: 5 })], settings({ colliderDepthBackward: 2, colliderDepthBackwardAthleteFacing: facing }));
   for (const t of [900, 950, 1000, 1010]) send(c, t, [1, 1], [3, 1], [3, 2], `union-${facing}-${t}`);
   assert.deepEqual(c.getJudgements(), [], "held webcam glove cannot score");
-  send(c, 1060, [1.35, 1], [3, 1], [3, 2]);
+  send(c, 1020, [1.4, 1], [3, 1], [3, 2]);
+  send(c, 1040, [1.2, 1], [3, 1], [3, 2]);
+  send(c, 1060, [1, 1], [3, 1], [3, 2]);
   assert.ok(c.getJudgements()[0].timingOffsetMs >= 0, "idle overlap cannot earn an early hit");
   send(c, 1080, [1.4, 1], [3, 1], [3, 2]);
   assert.equal(c.getJudgements().length, 1);
@@ -115,6 +144,7 @@ for (const facing of [false, true]) {
   const tuning = (change = {}) => ({ shoulderWorldY: 0, offsets: { ...offsets, ...change } });
   const event = beat("live-straight", 1000, "straight_left", { placement: 5 });
   const game = ready([event]);
+  send(game, 850, [0, 0], [3, 0], [3, 2]);
   send(game, 900, [0.5, 0], [3, 0], [3, 2]);
   assert.equal(game.getJudgements().length, 0, "legacy row Y=1 misses measured shoulder Y=0");
   const original = JSON.stringify(event);
@@ -129,6 +159,7 @@ for (const facing of [false, true]) {
   assert.equal(JSON.stringify(game.getScorePartitions()), partitions, "live tuning cannot repartition run-locked identity");
   const sibling = ready([beat("live-hook", 1000, "hook_left", { placement: 5 })]);
   sibling.setBoxingHeightTuning(tuning({ straight: 2 }));
+  send(sibling, 850, [0, 0], [3, 0], [3, 2]);
   send(sibling, 900, [0.5, 0], [3, 0], [3, 2]);
   send(sibling, 1000, [1, 0], [3, 0], [3, 2]);
   assert.deepEqual(sibling.getJudgements().map(j => j.result), ["hit"], "straight offset cannot move hook");
@@ -312,6 +343,7 @@ for (const facing of [false, true]) {
   const early = ready([event], settings({ colliderDepthForward: 2 }));
   send(early, 640, [0, 1], [3, 1], [3, 2]);
   assert.equal(early.getJudgements().length, 0, "depth does not widen independent early timing");
+  send(early, 770, [.4, 1], [3, 1], [3, 2]);
   send(early, 900, [1, 1], [3, 1], [3, 2]);
   assert.deepEqual(early.getJudgements().map(j => j.result), ["hit"], "front/back cylinder contacts inside base timing");
   for (const depth of [1, 2, 3]) {
@@ -325,6 +357,7 @@ for (const facing of [false, true]) {
   send(larger,2000.001,[3,1],[3,1],[3,2]);assert.deepEqual(larger.getJudgements().map(j=>j.result),["miss"],"depth does not postpone Play miss beyond its view deadline");
   for (const depth of [0, 0.00001, 0.5, 5, 9999999]) {
     const front = ready([event], settings({ colliderDepthForward: depth }));
+    send(front, 730, [0, 1], [3, 1], [3, 2]);
     send(front, 819, [0.3, 1], [3, 1], [3, 2]);
     assert.equal(front.getJudgements().length, 0, `forward ${depth} cannot score before the independent base window`);
     send(front, 1000, [1, 1], [3, 1], [3, 2]);
@@ -538,8 +571,9 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // 0.25 top reach that row judges at world/athlete Y 1.25. Cell 5 sits in
   // the left center column (X 1) so the left hand owns it.
   const upperHit = ready([beat("up-hit", 1000, "uppercut_left", { placement: 5 })], directional);
-  send(upperHit, 900, [1, 1.25], [3, 1.25], [3, 2]);
-  send(upperHit, 1000, [1.4, 1.65], [3, 1.25], [3, 2]);
+  send(upperHit, 900, [1, 0], [3, 1.25], [3, 2]);
+  send(upperHit, 950, [1, .5], [3, 1.25], [3, 2]);
+  send(upperHit, 1000, [1, 1.25], [3, 1.25], [3, 2]);
   assert.deepEqual(judgementsAt(upperHit), [["up-hit", "hit", []]], "uppercut entering upward at the top reach row counts");
 
   const upperMiss = ready([beat("up-miss", 1000, "uppercut_left", { placement: 5 })], directional);
@@ -553,6 +587,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
 
   const hookHit = ready([beat("hook-hit", 1000, "hook_left", { placement: 6 })], directional);
   send(hookHit, 900, [0.5, 1], [3, 1], [3, 2]);
+  send(hookHit, 950, [1, 1], [3, 1], [3, 2]);
   send(hookHit, 1000, [2.2, 1], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(hookHit), [["hook-hit", "hit", []]], "left hook moving toward center counts");
 
@@ -571,6 +606,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // Misdirected straight still counts (no direction check even when misdirected), while a misdirected hook misses.
   const misdirectedStraight = ready([beat("mis-straight", 1000, "straight_left", { placement: 5 })], directional);
   send(misdirectedStraight, 900, [-0.4, 1], [3, 1], [3, 2]);
+  send(misdirectedStraight, 950, [0, 1], [3, 1], [3, 2]);
   send(misdirectedStraight, 1000, [1, 1], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(misdirectedStraight), [["mis-straight", "hit", []]], "straight ignores direction entirely");
 }
@@ -762,7 +798,8 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // window is the actual judgement frame. Placement 4 (top row) at reach 0.5
   // judges at Y 1.5 — the frame at sy 1.5 hits there but misses at 0.25 (Y 1.25).
   const other = ready([beat("rb2", 1000, "straight_left", { placement: 4 })], settings({ topRowReachWU: 0.5, bottomRowReachWU: 0.5 }));
-  send(other, 975, [-0.25, 1.4], [3, 1], [3, 2]);
+  send(other, 950, [-.45, 1.5], [3, 1], [3, 2]);
+  send(other, 975, [-.35, 1.5], [3, 1], [3, 2]);
   send(other, 1000, [-0.25, 1.5], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(other).filter(([id]) => id === "rb2"), [["rb2", "hit", []]], "top-row cell reached at 0.5 scores at the remapped Y");
   // A BOTTOM-row cell (9) at default 0.25 judges at Y 0.75; a frame at sy 0.2
@@ -782,6 +819,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // The right wrist enters from below (dy +0.3), outside the default "left"-authored
   // hook tolerance, so this reach test runs overlap-only to keep it direction-neutral.
   const rbBottomReached = ready([beat("rb4", 1000, "hook_right", { placement: 9 })], settings({ bottomRowReachWU: 0.5, enforceAuthoredDirection: false }));
+  send(rbBottomReached, 850, [3, .2], [1, 0], [3, 2]);
   send(rbBottomReached, 900, [3, 0.2], [1, 0.2], [3, 2]);
   send(rbBottomReached, 1000, [3, 0.2], [1, 0.5], [3, 2]);
   assert.deepEqual(judgementsAt(rbBottomReached).filter(([id]) => id === "rb4"), [["rb4", "hit", []]], "the reached bottom row (0.5, Y 0.5) accepts the low frame");
@@ -815,10 +853,12 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // Top-row cells (0-3) judge at 1+topReach: 1.25 @0.25, 2 @1.0, 1 @0.
   // uppercut_left -> LEFT hand; placement 1 is column 1 (x=1).
   const topRun = ready([beat("top", 1000, "uppercut_left", { placement: 1 })], settings({ topRowReachWU: 0.25 }));
+  send(topRun, 950, [1, 1.05], [3, 1], [3, 2]);
   send(topRun, 975, [1, 1.15], [3, 1], [3, 2]);
   send(topRun, 1000, [1, 1.25], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(topRun).filter(([id]) => id === "top"), [["top", "hit", []]], "top row reaches slightly above shoulder");
   const topFar = ready([beat("top-1", 1000, "uppercut_left", { placement: 1 })], settings({ topRowReachWU: 1 }));
+  send(topFar, 950, [1, 1.8], [3, 1], [3, 2]);
   send(topFar, 975, [1, 1.9], [3, 1], [3, 2]);
   send(topFar, 1000, [1, 2], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(topFar).filter(([id]) => id === "top-1"), [["top-1", "hit", []]], "top row at 1.0 equals the legacy full-grid Y");
@@ -827,14 +867,17 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // The right wrist enters from below (dy +0.1), outside the default "left"-authored
   // hook tolerance, so this reach test runs overlap-only to keep it direction-neutral.
   const bottomRun = ready([beat("bottom", 1000, "hook_right", { placement: 9 })], settings({ bottomRowReachWU: 0.5, enforceAuthoredDirection: false }));
+  send(bottomRun, 950, [3, .2], [1, .3], [3, 2]);
   send(bottomRun, 975, [3, 0.2], [1, 0.4], [3, 2]);
   send(bottomRun, 1000, [3, 0.2], [1, 0.5], [3, 2]);
   assert.deepEqual(judgementsAt(bottomRun).filter(([id]) => id === "bottom"), [["bottom", "hit", []]], "bottom row follows bottom reach");
   const zeroTop = ready([beat("zero-top", 1000, "straight_left", { placement: 1 })], settings({ topRowReachWU: 0 }));
+  send(zeroTop, 950, [1, .8], [3, 1], [3, 2]);
   send(zeroTop, 975, [1, 0.9], [3, 1], [3, 2]);
   send(zeroTop, 1000, [1, 1], [3, 1], [3, 2]);
   assert.deepEqual(judgementsAt(zeroTop).filter(([id]) => id === "zero-top"), [["zero-top", "hit", []]], "0.0 top reach collapses the top row to shoulder height");
   const centerAlways = ready([beat("center", 1000, "straight_right", { placement: 6 })], settings({ topRowReachWU: 0.9, bottomRowReachWU: 0.1 }));
+  send(centerAlways, 900, [3, 1], [2.8, 1], [3, 2]);
   send(centerAlways, 950, [3, 1], [2.4, 1], [3, 2]);
   send(centerAlways, 1000, [3, 1], [2, 1], [3, 2]);
   assert.deepEqual(judgementsAt(centerAlways), [["center", "hit", []]], "center row pinned at shoulder for any reach");
@@ -843,11 +886,13 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
 // --- Straights: no hold required; immediate overlap counts ------------------------------------
 {
   const straight = ready([beat("no-hold", 1000, "straight_right", { placement: 6 })]);
+  send(straight, 900, [3, 1], [2.8, 1], [3, 2]);
   send(straight, 950, [3, 1], [2.4, 1], [3, 2]);
   send(straight, 1000, [3, 1], [2, 1], [3, 2]);
   assert.deepEqual(judgementsAt(straight), [["no-hold", "hit", []]], "straight counts on pure overlap without any hold evidence");
   // Providing qualification evidence is not required (and is ignored) for this ruleset.
   const qualified = ready([beat("no-hold-2", 1000, "straight_right", { placement: 6 })]);
+  send(qualified, 900, [1, 1], [2.8, 1], [3, 2]);
   send(qualified, 950, [1, 1], [2.4, 1], [3, 2]);
   const qualifiedSample = evidence("fh", 1000, [1, 1], [2, 1], [3, 2]);
   qualified.advance({ timestampMs: 1000, clock: clock(1000, true), input: input(1000, qualifiedSample, { qualifications: [{ hand: "right", semanticQualified: false, semanticStartTimestampMs: null, semanticDurationMs: 0, spatialQualified: false, spatialStartTimestampMs: null, spatialDurationMs: 0, acceptedSubcellColumns: [] }] }), equipmentPoses: equipmentPosesForEvidence(qualifiedSample) });
@@ -893,6 +938,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   const runOne = (eventList) => {
     const c = ready(eventList);
     send(c, 900, [-0.4, 1], [3.4, 1], [3, 2]);
+    send(c, 950, [0, 1], [3, 1], [3, 2]);
     send(c, 1000, [1, 1], [2, 1], [3, 2]);
     assert.deepEqual(c.getJudgements().map((j) => j.eventId).sort(), ["chord-l", "chord-r"]);
     assert.equal(c.getScorePartitions()[0].maxCombo, 2);
@@ -1014,6 +1060,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   //    harness still produces hits (guards against a harness bug that makes everything miss).
   const simOwn = ready([beat("sim-own-l", 1000, "straight_left", { placement: 5 }), beat("sim-own-r", 1000, "straight_right", { placement: 6 })]);
   send(simOwn, 900, [0.0, 1], [3.0, 1], [3, 2]);        // neutral: both outside every straight box
+  send(simOwn, 950, [.2, 1], [2.8, 1], [3, 2]);
   send(simOwn, 1000, [1.0, 1], [2.0, 1], [3, 2]);       // each own hand in its own box
   assert.deepEqual(
     judgementsAt(simOwn).sort((a, b) => a[0].localeCompare(b[0])),

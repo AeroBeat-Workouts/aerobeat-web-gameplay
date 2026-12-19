@@ -1755,6 +1755,7 @@ for (const [label, wristX, timeMs] of [
   // path (the freeze-to-measured transition is clean).
   {
     const c = readyB("resume", [straightRight("fr-resume"), future("fr-resume-future")], bcolVariant);
+    sendMeasured(c, 550, [0, 0], [-2 / 7, 1], "fr-resume-start");
     sendMeasured(c, 600, [0, 0], [0, 1], "fr-resume-f1");
     sendFrozen(c, 850, 600, [0, 0], [0, 1], 1);
     sendFrozen(c, 900, 600, [0, 0], [0, 1], 2);
@@ -1802,6 +1803,7 @@ for (const [label, wristX, timeMs] of [
     assert.equal(c.getSnapshot().session.state, "playing");
     sendFrozen(c, 900, 600, [0, 0], [2, 1], 2);
     assert.deepEqual(c.getJudgements(), [], "a valid frozen tick still lacks motion");
+    sendMeasured(c, 925, [0, 0], [2.8, 1], "fr-hostile-start");
     sendMeasured(c, 950, [0, 0], [2.4, 1], "fr-hostile-return");
     sendMeasured(c, 1000, [0, 0], [2, 1], "fr-hostile-punch");
     assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result]), [["fr-hostile", "hit"]], "a clean measured punch still scores");
