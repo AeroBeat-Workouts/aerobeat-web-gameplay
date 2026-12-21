@@ -410,6 +410,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // The memo key fields (joined only when they change for this note): see flowContactFreeSegments.
   const memo = !reprojectEquipmentPose && Object.isFrozen(history) ? flowContactFreeSegments(event, [windowStart, windowEnd, volume.scale, volume.depthForward, volume.depthBackward, volume.depthBackwardAthleteFacing, solid3d, timingWindowMs]) : null;
   /** @type {Map<object, boolean> | null} */ let segmentTouched = null;
+  const ascendingMemo = memo !== null && isAscendingHistory(history);
   const times = overlapSampleTimes(history, windowStart, windowEnd, center);
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
@@ -419,7 +420,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
       if (qualified === false) continue;
       let segment = null;
-      if (memo) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
+      if (memo) { const index = ascendingMemo ? segmentBefore(history, t) : linearSegmentBefore(history, t); if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
       if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? t - center : null)) continue;
       if (segment) /** @type {Map<object, boolean>} */ (segmentTouched).set(segment, true);
@@ -449,7 +450,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
     for (let sample = 0; sample < nearTimes.length; sample += 1) {
       const t = nearTimes[sample];
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-      const parts = resolveSaberColliderParts(pose, volume);
+      const parts = cachedSaberParts(pose, volume);
       if (volume.scale !== 0 && parts.some((capsule) => saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
     }
   } finally { releaseSampleTimes(nearTimes); }
@@ -621,6 +622,10 @@ function isAscendingHistory(history) {
   if (frozen) ascendingHistories.set(history, ascending);
   return ascending;
 }
+/** Linear form of segmentBefore for histories that are not strictly ascending. @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
+function linearSegmentBefore(history, t) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; return index; }
+/** Where a forward walk for the first segment with t <= history[i + 1].t may start: segmentBefore for ascending histories, else 0. @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
+function firstSegmentAtOrAfter(history, t) { return history.length > 2 && isAscendingHistory(history) ? segmentBefore(history, t) : 0; }
 /** Largest index i with i === 0 or history[i].t < t (the same index resolvePoseAt's linear walk finds). @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
 function segmentBefore(history, t) { let low = 0, high = history.length - 1; while (low < high) { const mid = (low + high + 1) >> 1; if (history[mid].t < t) low = mid; else high = mid - 1; } return low; }
 
@@ -639,7 +644,8 @@ export function resolvePoseAt(history, t, reprojectEquipmentPose) {
   // across frames: cache per entry so every candidate note and later frames reuse it. Reprojected
   // (webcam) poses depend on per-frame state and are never cached.
   if (reprojectEquipmentPose) return resolvePoseAtUncached(history, t, reprojectEquipmentPose);
-  let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1;
+  // Same index as a linear walk (largest i with history[i].t < t, else 0) for the ascending histories this cache serves.
+  const index = isAscendingHistory(history) ? segmentBefore(history, t) : linearSegmentBefore(history, t);
   const from = history[index]; const previous = history[index - 1] ?? null; const to = history[index + 1] ?? null;
   if (!Object.isFrozen(from) || t <= history[0].t || to === null) return resolvePoseAtUncached(history, t, undefined);
   let byTime = resolvedPoseCache.get(from);
@@ -655,7 +661,8 @@ const resolvedPoseCache = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} t @param {ReprojectEquipmentPose} [reprojectEquipmentPose] @returns {ResolvedPose} */
 function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
   if (t <= history[0].t) return history[0].pose;
-  for (let index = 0; index < history.length - 1; index += 1) {
+  // Ascending: every earlier segment ends before t, so the walk's first match is at or after segmentBefore.
+  for (let index = firstSegmentAtOrAfter(history, t); index < history.length - 1; index += 1) {
     const from = history[index]; const to = history[index + 1];
     if (t <= to.t) {
       if (t === to.t || to.t <= from.t) return to.pose;
@@ -681,7 +688,7 @@ function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
  */
 export function resolvePoseAnchorAt(history, t) {
   if (t <= history[0].t) return history[0].pose.anchor;
-  for (let index = 0; index < history.length - 1; index += 1) {
+  for (let index = firstSegmentAtOrAfter(history, t); index < history.length - 1; index += 1) {
     const from = history[index]; const to = history[index + 1];
     if (t <= to.t) {
       if (t === to.t || to.t <= from.t) return to.pose.anchor;
