@@ -747,10 +747,10 @@ function overlapSampleTimes(history, start, end, center) {
     for (let step = 0; step <= steps; step += 1) times.push(low + (high - low) * step / steps);
     if (center >= low && center <= high) times.push(center);
   }
-  // Ascending, distinct: what the Set-then-sort produced (a stable sort keeps the first copy).
+  // Ascending, distinct: what the Set-then-sort produced. A Set stores -0 as +0, hence `+ 0`.
   times.sort(ascendingNumbers);
   let kept = 0;
-  for (let index = 0; index < times.length; index += 1) if (kept === 0 || !sameSampleTime(times[kept - 1], times[index])) times[kept++] = times[index];
+  for (let index = 0; index < times.length; index += 1) if (kept === 0 || !sameSampleTime(times[kept - 1], times[index])) times[kept++] = times[index] + 0;
   times.length = kept;
   return times;
 }
