@@ -126,7 +126,7 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   }
   const minX = target.x - half; const maxX = target.x + half;
   const minY = target.y - half; const maxY = target.y + half;
-  if (![minX, maxX, minY, maxY, z, length, radius, radius * radius].every(Number.isFinite)) throw new TypeError("boxing_target_geometry_nonfinite");
+  if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(z) && Number.isFinite(length) && Number.isFinite(radius) && Number.isFinite(radius * radius))) throw new TypeError("boxing_target_geometry_nonfinite");
   // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
   // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
   if (z < Math.min(cylinder.start.z, cylinder.end.z) - radius || z > Math.max(cylinder.start.z, cylinder.end.z) + radius ||
@@ -140,39 +140,38 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     const vx = x - cylinder.start.x; const vy = y - cylinder.start.y; const vz = z - cylinder.start.z;
     const axial = vx * axis.x + vy * axis.y + vz * axis.z;
     const radialSquared = vx * vx + vy * vy + vz * vz - axial * axial;
-    if (![vx, vy, vz, axial, radialSquared].every(Number.isFinite)) throw new TypeError("boxing_target_geometry_nonfinite");
+    if (!(Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz) && Number.isFinite(axial) && Number.isFinite(radialSquared))) throw new TypeError("boxing_target_geometry_nonfinite");
     return axial >= -Number.EPSILON && axial <= length + Number.EPSILON && radialSquared <= radius * radius + Number.EPSILON;
   };
   // For a convex cylinder, intersection with a rectangle in one plane is
   // witnessed by its nearest XY point to the axis at a permitted axial range,
   // or by the target edge/corner where a cap/rim first enters the rectangle.
   const at = (x, y) => pointInside(Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y)));
-  for (const candidate of [cylinder.start, cylinder.end]) if (at(candidate.x, candidate.y)) return true;
+  if (at(cylinder.start.x, cylinder.start.y) || at(cylinder.end.x, cylinder.end.y)) return true;
   // With a tilted axis, the plane's closest point on the axis is a separate
   // interior witness: both projected endpoints can lie beyond opposite edges.
   if (dz !== 0) {
     const crossing = (z - cylinder.start.z) / dz;
     if (crossing >= 0 && crossing <= 1 && at(cylinder.start.x + dx * crossing, cylinder.start.y + dy * crossing)) return true;
   }
-  for (const x of [minX, maxX]) for (const y of [minY, maxY]) if (pointInside(x, y)) return true;
+  if (pointInside(minX, minY) || pointInside(minX, maxY) || pointInside(maxX, minY) || pointInside(maxX, maxY)) return true;
   const intersectEdge = (fixed, low, high, vertical) => {
     let left = low; let right = high;
     const projection = (value) => vertical ? (fixed - cylinder.start.x) * axis.x + (value - cylinder.start.y) * axis.y + (z - cylinder.start.z) * axis.z : (value - cylinder.start.x) * axis.x + (fixed - cylinder.start.y) * axis.y + (z - cylinder.start.z) * axis.z;
-    for (const cap of [0, length]) {
-      const slope = vertical ? axis.y : axis.x;
-      if (slope !== 0) {
-        const crossing = low + (cap - projection(low)) / slope;
-        if (crossing >= low && crossing <= high && (vertical ? pointInside(fixed, crossing) : pointInside(crossing, fixed))) return true;
-      }
+    const slope = vertical ? axis.y : axis.x;
+    if (slope !== 0) for (let capIndex = 0; capIndex < 2; capIndex += 1) {
+      const cap = capIndex === 0 ? 0 : length;
+      const crossing = low + (cap - projection(low)) / slope;
+      if (crossing >= low && crossing <= high && (vertical ? pointInside(fixed, crossing) : pointInside(crossing, fixed))) return true;
     }
+    const radial = (value) => {
+      const x = vertical ? fixed : value; const y = vertical ? value : fixed;
+      const vx = x - cylinder.start.x; const vy = y - cylinder.start.y; const vz = z - cylinder.start.z;
+      const axial = projection(value);
+      return vx * vx + vy * vy + vz * vz - axial * axial;
+    };
     for (let iteration = 0; iteration < 80; iteration += 1) {
       const a = left + (right - left) / 3; const b = right - (right - left) / 3;
-      const radial = (value) => {
-        const x = vertical ? fixed : value; const y = vertical ? value : fixed;
-        const vx = x - cylinder.start.x; const vy = y - cylinder.start.y; const vz = z - cylinder.start.z;
-        const axial = projection(value);
-        return vx * vx + vy * vy + vz * vz - axial * axial;
-      };
       if (radial(a) <= radial(b)) right = b; else left = a;
     }
     return vertical ? pointInside(fixed, (left + right) / 2) : pointInside((left + right) / 2, fixed);
