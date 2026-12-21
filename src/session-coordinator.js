@@ -22,7 +22,7 @@ import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInw
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity } from "./knee-collider-collision.js";
 import { advanceKneeHandSequence, createKneeHandSequenceConfig, createKneeHandSequenceState, getKneeHandSequenceView } from "./knee-hand-sequence.js";
-import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, resolvePoseAnchorAt } from "./equipment-pose-collision.js";
+import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, resolvePoseAnchorAt, sweptFlowWindowMissesHistory, sweptBoxingWindowMissesHistory } from "./equipment-pose-collision.js";
 import {
   cloneGameplayData,
   compareCodePoints,
@@ -1908,6 +1908,12 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       const hand = event.hand === "right" ? "right" : "left";
       const current = hand === "right" ? right : left;
       if (current === null || (hand === "left" ? seedLeftOnly : seedRightOnly)) continue;
+      const windowMs = Number(eventSettings.timingWindowMs);
+      const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
+      const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
+      // Exact skip: the swept test below returns null (no sample time) for a note whose hit and
+      // near windows both miss the pose history, so it is never built for one.
+      if (sweptFlowWindowMissesHistory(poseHistory, Number(event.centerTimestampMs), windowMs, afterWindowMs)) continue;
       // Time-based (swept) hit test: the resolved rotating saber reach
       // is the sole Flow hit volume, swept across the independent note
       // timing window using the bounded per-role pose history. The earliest
@@ -1918,9 +1924,6 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // renderer/GLB bounds or fixed fallback apply.
       // VR sabers are Beat Saber-thin: half the blade radius, matching the rendered blade.
       const baseVolume = colliderVolumeSettings(eventSettings), volume = sessionInputKind === "xr" ? { ...baseVolume, scale: baseVolume.scale * 0.5 } : baseVolume;
-      const windowMs = Number(eventSettings.timingWindowMs);
-      const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
-      const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
       const direction = event.direction === undefined ? undefined : flowDirectionName(event.direction) ?? undefined;
       const qualifiesDirection = (contactMs) => {
         const samples = directionSamplesAtContact(poseHistory, contactMs, current);
@@ -2179,6 +2182,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const hand = action.endsWith("_right") ? "right" : "left";
         const current = hand === "right" ? right : left;
         if (current === null || (hand === "left" ? seedLeftOnly : seedRightOnly)) continue;
+        // Exact skip: the swept test's own early exit (no sample time) for a window outside the history.
+        const punchHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory, punchWindowMs = Number(boxingColliderSettings.timingWindowMs);
+        if (sweptBoxingWindowMissesHistory(punchHistory, Number(event.centerTimestampMs), punchWindowMs, (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), punchWindowMs) : null)) continue;
         const placement = Number(event.spatialTarget.targetCell);
         const target = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(placement, /** @type {"straight"|"hook"|"uppercut"} */ (action.slice(0, action.indexOf("_"))), reach), ...(sessionInputKind === "xr" ? { halfSize: xrBoxingTargetHalfSizeWu, halfDepth: xrBoxingTargetHalfDepthWu } : {}) });
         // Swept test: the shared flat-ended glove cylinder intersects the
@@ -2199,6 +2205,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       } else if (action === "guard") {
         const target = /** @type {DataRecord | undefined} */ (event.guardTarget);
         if (!target) continue;
+        // Exact skip: a guard needs both hands' swept contacts, and either test returns null here.
+        const guardWindowMs = Number(boxingColliderSettings.timingWindowMs);
+        if (sweptBoxingWindowMissesHistory(evaluationLeftPoseHistory, Number(event.centerTimestampMs), guardWindowMs) || sweptBoxingWindowMissesHistory(evaluationRightPoseHistory, Number(event.centerTimestampMs), guardWindowMs)) continue;
         const leftCell = Number(target.leftCell); const rightCell = Number(target.rightCell);
         const leftTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(leftCell, "guard", reach) });
         const rightTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(rightCell, "guard", reach) });

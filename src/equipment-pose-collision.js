@@ -1,6 +1,6 @@
 // @ts-check
 
-import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose } from "@aerobeat/web-contracts";
+import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose, interpolateResolvedEquipmentPoses } from "@aerobeat/web-contracts";
 import { authoredDirectionCone, flowNoteCellBox } from "./flow-collider-collision.js";
 
 /** @typedef {Readonly<Record<string, unknown>>} DataRecord */
@@ -88,7 +88,8 @@ function boxingContactAtEligibleTime(target, pose, songTimeMs, timingWindowMs, v
   const parts = cachedGloveParts(pose, volume);
   const z = (songTimeMs - target.centerTimestampMs) * 0.006;
   if (!Number.isFinite(z)) throw new TypeError("boxing_target_geometry_nonfinite");
-  return parts.some((cylinder) => cylinderContactsNoteRectangle(cylinder, target, z));
+  for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
+  return false;
 }
 
 /**
@@ -323,11 +324,17 @@ const saberPartsCache = new WeakMap();
 /** @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
 function cachedSaberParts(pose, volume) {
   if (typeof pose !== "object" || pose === null || !Object.isFrozen(pose)) return resolveSaberColliderParts(pose, volume);
-  const key = `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}`;
   let byVolume = saberPartsCache.get(pose); if (!byVolume) { byVolume = new Map(); saberPartsCache.set(pose, byVolume); }
+  // Equal volume fields always build the same key string, so the last entry is reused without one.
+  const last = lastSaberParts.get(byVolume);
+  if (last && last.scale === volume.scale && last.depthForward === volume.depthForward && last.depthBackward === volume.depthBackward && last.facing === volume.depthBackwardAthleteFacing) return last.parts;
+  const key = `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}`;
   let parts = byVolume.get(key); if (!parts) { parts = resolveSaberColliderParts(pose, volume); byVolume.set(key, parts); }
+  lastSaberParts.set(byVolume, { scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, facing: volume.depthBackwardAthleteFacing, parts });
   return parts;
 }
+/** Most recent saber volume per pose cache. @type {WeakMap<object, {scale:unknown,depthForward:unknown,depthBackward:unknown,facing:unknown,parts:ReturnType<typeof resolveSaberColliderParts>}>} */
+const lastSaberParts = new WeakMap();
 /** Per note and window: history segments (start entry -> end entry) whose samples never touched it. @type {WeakMap<object, Map<string, WeakMap<object, object>>>} */
 const contactFreeSegmentCache = new WeakMap();
 /** @param {object} event @param {string} key @returns {WeakMap<object, object>} */
@@ -336,14 +343,30 @@ function contactFreeSegments(event, key) {
   let segments = byKey.get(key); if (!segments) { segments = new WeakMap(); byKey.set(key, segments); }
   return segments;
 }
+/** Last Flow memo inputs per note: equal inputs always build the same key, so no string is built. @type {WeakMap<object, {fields: unknown[], segments: WeakMap<object, object>}>} */
+const lastFlowMemo = new WeakMap();
+/** @param {object} event @param {unknown[]} fields Exactly the values joined into the memo key, in order. */
+function flowContactFreeSegments(event, fields) {
+  const last = lastFlowMemo.get(event);
+  if (last && last.fields.length === fields.length && last.fields.every((value, index) => value === fields[index])) return last.segments;
+  // String() matches template-literal conversion for these number/boolean/undefined fields.
+  const segments = contactFreeSegments(event, fields.map(String).join("|"));
+  lastFlowMemo.set(event, { fields, segments });
+  return segments;
+}
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
-function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3d = null) {
+/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number | null} [xr3dOffsetMs] VR: sample time minus note center. */
+function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs = null) {
   const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
-  if (xr3d !== null) return parts.some((cylinder) => cylinderContactsNoteRectangle(cylinder, { x: box.centerX, y: box.centerY }, (xr3d.t - xr3d.centerMs) * 0.006));
+  if (xr3dOffsetMs !== null) {
+    const target = { x: box.centerX, y: box.centerY }, z = xr3dOffsetMs * 0.006;
+    for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
+    return false;
+  }
   const boundsKey = `${box.centerX}|${box.centerY}|${box.halfX}|${box.halfY}|${timingWindowMs}`;
   let bounds = flowBoundsCache.get(boundsKey);
   if (!bounds) { if (flowBoundsCache.size > 256) flowBoundsCache.clear(); bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs); flowBoundsCache.set(boundsKey, bounds); }
@@ -374,31 +397,38 @@ function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3d = null) 
  */
 export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, qualifiesHit, onRejectedContact, solid3d = false) {
   if (history.length === 0) return null;
-  const box = flowNoteCellBox(event);
   const center = Number(event.centerTimestampMs);
+  // A history outside both the hit window and the near sub-window yields no sample time (exact early exit).
+  if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs)) return null;
+  const box = flowNoteCellBox(event);
   const windowStart = center - timingWindowMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
   // Without a reprojector (VR) each frozen history segment is pure geometry for this note, so a
   // segment whose samples never touched the note is skipped on later frames (exact: only
   // contact-free segments are remembered; the newest segment is always tested).
-  const memo = !reprojectEquipmentPose && Object.isFrozen(history) ? contactFreeSegments(event, `${windowStart}|${windowEnd}|${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}|${solid3d}|${timingWindowMs}`) : null;
-  /** @type {Map<object, boolean>} */ const segmentTouched = new Map();
-  for (const t of overlapSampleTimes(history, windowStart, windowEnd, center)) {
-    // Once real geometry suppresses near fallback, direction alone can reject
-    // later samples. A direction pass still requires the exact real geometry.
-    const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
-    if (qualified === false) continue;
-    let segment = null;
-    if (memo) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
-    const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-    if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? { t, centerMs: center } : null)) continue;
-    if (segment) segmentTouched.set(segment, true);
-    hadContact = true;
-    if (qualified === true || !qualifiesHit || qualifiesHit(t)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
-    onRejectedContact?.(t);
-  }
-  if (memo) for (const [segment, touched] of segmentTouched) if (!touched) { const index = history.indexOf(/** @type {never} */ (segment)); if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]); }
+  // The memo key fields (joined only when they change for this note): see flowContactFreeSegments.
+  const memo = !reprojectEquipmentPose && Object.isFrozen(history) ? flowContactFreeSegments(event, [windowStart, windowEnd, volume.scale, volume.depthForward, volume.depthBackward, volume.depthBackwardAthleteFacing, solid3d, timingWindowMs]) : null;
+  /** @type {Map<object, boolean> | null} */ let segmentTouched = null;
+  const times = overlapSampleTimes(history, windowStart, windowEnd, center);
+  try {
+    for (let sample = 0; sample < times.length; sample += 1) {
+      const t = times[sample];
+      // Once real geometry suppresses near fallback, direction alone can reject
+      // later samples. A direction pass still requires the exact real geometry.
+      const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
+      if (qualified === false) continue;
+      let segment = null;
+      if (memo) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
+      const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
+      if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? t - center : null)) continue;
+      if (segment) /** @type {Map<object, boolean>} */ (segmentTouched).set(segment, true);
+      hadContact = true;
+      if (qualified === true || !qualifiesHit || qualifiesHit(t)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
+      onRejectedContact?.(t);
+    }
+  } finally { releaseSampleTimes(times); }
+  if (memo && segmentTouched) for (const [segment, touched] of segmentTouched) if (!touched) { const index = history.indexOf(/** @type {never} */ (segment)); if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]); }
   // Wrong-way real contact must not be reclassified as a spatial near.
   if (hadContact) return null;
   // No contact: check for a near-miss. The saber must have been within a
@@ -414,11 +444,15 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const nearEnd = center + quarterWindow;
   const nearMargin = 0.25;
   let firstNearMs = null;
-  for (const t of overlapSampleTimes(history, nearStart, nearEnd, center)) {
-    const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-    const parts = resolveSaberColliderParts(pose, volume);
-    if (volume.scale !== 0 && parts.some((capsule) => saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
-  }
+  const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
+  try {
+    for (let sample = 0; sample < nearTimes.length; sample += 1) {
+      const t = nearTimes[sample];
+      const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
+      const parts = resolveSaberColliderParts(pose, volume);
+      if (volume.scale !== 0 && parts.some((capsule) => saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
+    }
+  } finally { releaseSampleTimes(nearTimes); }
   if (firstNearMs !== null) return Object.freeze({ nearMiss: true, firstNearMs });
   return null;
 }
@@ -534,25 +568,30 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
   // VR (no reprojector): a frozen segment's samples are pure geometry for this note, so a segment
   // that never touched it is skipped on later frames while its previous/next entries are unchanged
   // (they fix every interpolated pose inside it). The newest segment is always retested.
-  const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? contactFreeSegments(memoOwner, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${target.halfDepth}|${Boolean(qualifiesHit)}|${windowStart}|${windowEnd}|${timingWindowMs}|${volumeKey(volume)}`) : null;
-  /** @type {Map<object, number>} */ const segmentIndex = new Map(); /** @type {Set<object>} */ const touched = new Set();
-  for (const t of overlapSampleTimes(history, windowStart, windowEnd, center)) {
-    let segment = null;
-    if (memo) {
-      const index = segmentBefore(history, t);
-      if (index < history.length - 1 && t > history[index].t) {
-        segment = history[index]; const known = memo.get(segment);
-        if (known && known.next === history[index + 1] && known.previous === (history[index - 1] ?? null)) continue;
-        segmentIndex.set(segment, index);
+  // Same key fields as `boxing|${center}|...|${volumeKey(volume)}`, joined only when they change for this note.
+  const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? flowContactFreeSegments(memoOwner, ["boxing", center, target.x, target.y, target.halfSize, target.halfDepth, Boolean(qualifiesHit), windowStart, windowEnd, timingWindowMs, volume.scale, volume.depthForward, volume.depthBackward, Object.hasOwn(volume, "depthBackwardAthleteFacing"), volume.depthBackwardAthleteFacing]) : null;
+  /** @type {Map<object, number> | null} */ let segmentIndex = null; /** @type {Set<object> | null} */ let touched = null;
+  const times = overlapSampleTimes(history, windowStart, windowEnd, center);
+  try {
+    for (let sample = 0; sample < times.length; sample += 1) {
+      const t = times[sample];
+      let segment = null;
+      if (memo) {
+        const index = segmentBefore(history, t);
+        if (index < history.length - 1 && t > history[index].t) {
+          segment = history[index]; const known = memo.get(segment);
+          if (known && known.next === history[index + 1] && known.previous === (history[index - 1] ?? null)) continue;
+          (segmentIndex ??= new Map()).set(segment, index);
+        }
       }
+      const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
+      if (!boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) continue;
+      // A rejected contact's verdict depends on later samples (punch velocity): never memoize its segment.
+      if (qualifiesHit && !qualifiesHit(t)) { if (segment) (touched ??= new Set()).add(segment); continue; }
+      return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
     }
-    const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-    if (!boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) continue;
-    // A rejected contact's verdict depends on later samples (punch velocity): never memoize its segment.
-    if (qualifiesHit && !qualifiesHit(t)) { if (segment) touched.add(segment); continue; }
-    return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
-  }
-  if (memo) for (const [segment, index] of segmentIndex) if (index < history.length - 2 && !touched.has(segment)) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
+  } finally { releaseSampleTimes(times); }
+  if (memo && segmentIndex) for (const [segment, index] of segmentIndex) if (index < history.length - 2 && !touched?.has(segment)) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
   return null;
 }
 /** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
@@ -562,11 +601,17 @@ const glovePartsCache = new WeakMap();
 /** @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
 function cachedGloveParts(pose, volume) {
   if (typeof pose !== "object" || pose === null || !Object.isFrozen(pose)) return resolveGloveColliderParts(pose, volume);
-  const key = volumeKey(volume);
   let byVolume = glovePartsCache.get(pose); if (!byVolume) { byVolume = new Map(); glovePartsCache.set(pose, byVolume); }
+  // Equal volume fields always build the same volumeKey string, so the last entry is reused without one.
+  const hasFacing = Object.hasOwn(volume, "depthBackwardAthleteFacing"), last = lastGloveParts.get(byVolume);
+  if (last && last.scale === volume.scale && last.depthForward === volume.depthForward && last.depthBackward === volume.depthBackward && last.hasFacing === hasFacing && last.facing === volume.depthBackwardAthleteFacing) return last.parts;
+  const key = volumeKey(volume);
   let parts = byVolume.get(key); if (!parts) { parts = resolveGloveColliderParts(pose, volume); byVolume.set(key, parts); }
+  lastGloveParts.set(byVolume, { scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing, facing: volume.depthBackwardAthleteFacing, parts });
   return parts;
 }
+/** Most recent glove volume per pose cache. @type {WeakMap<object, {scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,parts:ReturnType<typeof resolveGloveColliderParts>}>} */
+const lastGloveParts = new WeakMap();
 /** Strictly ascending `t` (pushPoseHistory's invariant); memoized per frozen history. @type {WeakMap<object, boolean>} */
 const ascendingHistories = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number}>>} history */
@@ -617,8 +662,9 @@ function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
       const duration = to.t - from.t;
       const p = (t - from.t) / duration;
       const { anchor, tangent } = interpolatePoseAnchor(from, to, history[index - 1], p, duration);
-      const interpolated = lerpResolvedEquipmentPose(from.pose, to.pose, p);
-      const reconstructed = createResolvedEquipmentPose({ ...interpolated, anchor });
+      // Same pose as createResolvedEquipmentPose({ ...lerpResolvedEquipmentPose(from.pose, to.pose, p), anchor }),
+      // built once without re-validating values that were already validated.
+      const reconstructed = interpolateResolvedEquipmentPoses(from.pose, to.pose, Math.max(0, Math.min(1, p)), anchor);
       return reprojectEquipmentPose ? createResolvedEquipmentPose(reprojectEquipmentPose(reconstructed, Object.freeze({ timestampMs: t, tangent: Object.freeze(tangent) }))) : reconstructed;
     }
   }
@@ -686,11 +732,11 @@ function interpolatePoseAnchor(from, to, previous, p, duration) {
  * @param {number} center
  */
 function overlapSampleTimes(history, start, end, center) {
-  const times = new Set();
+  const times = acquireSampleTimes();
   // Ascending histories visit only entries/segments that can overlap [start, end]; same times.
   const ascending = isAscendingHistory(history);
   const first = ascending ? Math.max(0, segmentBefore(history, start) - 1) : 0;
-  for (let index = first; index < history.length; index += 1) { const entry = history[index]; if (ascending && entry.t > end) break; if (entry.t >= start && entry.t <= end) times.add(entry.t); }
+  for (let index = first; index < history.length; index += 1) { const entry = history[index]; if (ascending && entry.t > end) break; if (entry.t >= start && entry.t <= end) times.push(entry.t); }
   for (let index = first; index < history.length - 1; index += 1) {
     if (ascending && history[index].t > end) break;
     const low = Math.max(start, history[index].t); const high = Math.min(end, history[index + 1].t);
@@ -698,8 +744,53 @@ function overlapSampleTimes(history, start, end, center) {
     // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
     // webcam (~67 ms) and pointer (~17 ms) segments keep the original 24.
     const steps = history[index + 1].t - history[index].t < 15 ? 4 : 24;
-    for (let step = 0; step <= steps; step += 1) times.add(low + (high - low) * step / steps);
-    if (center >= low && center <= high) times.add(center);
+    for (let step = 0; step <= steps; step += 1) times.push(low + (high - low) * step / steps);
+    if (center >= low && center <= high) times.push(center);
   }
-  return [...times].sort((a, b) => a - b);
+  // Ascending, distinct: what the Set-then-sort produced (a stable sort keeps the first copy).
+  times.sort(ascendingNumbers);
+  let kept = 0;
+  for (let index = 0; index < times.length; index += 1) if (kept === 0 || !sameSampleTime(times[kept - 1], times[index])) times[kept++] = times[index];
+  times.length = kept;
+  return times;
+}
+/** @param {number} a @param {number} b */
+function ascendingNumbers(a, b) { return a - b; }
+/** Set membership equality (SameValueZero). @param {number} a @param {number} b */
+function sameSampleTime(a, b) { return a === b || (a !== a && b !== b); }
+/** Reused sample-time arrays; a caller releases its array when its loop ends (nested calls get their own). @type {number[][]} */
+const freeSampleTimes = [];
+function acquireSampleTimes() { const times = freeSampleTimes.pop() ?? []; times.length = 0; return times; }
+/** @param {number[]} times */
+function releaseSampleTimes(times) { if (freeSampleTimes.length < 8) freeSampleTimes.push(times); }
+
+/**
+ * True when no sample time of a Flow swept test can exist: an ascending history lies wholly
+ * outside both the hit window [center - window, afterWindowMs ?? center + window] and the near
+ * sub-window [center - window/4, center + window/4]. Then sweptSaberContactsFlowTarget returns
+ * null without testing, so a caller may skip the note. Empty histories also return true.
+ * @param {ReadonlyArray<Readonly<{t:number}>>} history
+ * @param {number} center
+ * @param {number} timingWindowMs
+ * @param {number | null} [afterWindowMs]
+ */
+export function sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null) {
+  if (history.length === 0) return true;
+  if (!isAscendingHistory(history)) return false;
+  const first = history[0].t, last = history[history.length - 1].t;
+  const outside = (start, end) => end < first || start > last;
+  return outside(center - timingWindowMs, afterWindowMs ?? center + timingWindowMs) && outside(center - timingWindowMs * 0.25, center + timingWindowMs * 0.25);
+}
+
+/**
+ * True when no sample time of a Boxing swept test can exist (the early exit in
+ * sweptGloveObbContactsBoxingTarget). Empty histories also return true.
+ * @param {ReadonlyArray<Readonly<{t:number}>>} history
+ * @param {number} center
+ * @param {number} timingWindowMs
+ * @param {number | null} [afterWindowMs]
+ */
+export function sweptBoxingWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null) {
+  if (history.length === 0) return true;
+  return isAscendingHistory(history) && ((afterWindowMs ?? center + timingWindowMs) < history[0].t || center - timingWindowMs > history[history.length - 1].t);
 }
