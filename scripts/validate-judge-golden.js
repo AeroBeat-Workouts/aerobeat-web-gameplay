@@ -5,8 +5,9 @@
 // judgement, flow slice, hazard outcome and score partition must equal the golden
 // captured from the unmodified judge (fixtures/judge-golden-v1.json).
 // Edge cases: early/late/late-play hits, wrong direction, absent hands, near misses,
-// bombs touched and avoided, guards, and notes whose window starts exactly at a
-// measured frame or ends exactly at a fresh history's first entry.
+// bombs touched and avoided, guards, notes whose window starts exactly at a measured
+// frame or ends exactly at a fresh history's first entry, and a note whose window opens
+// at the first fresh post-reset history entry and is hit after the source change.
 //   node scripts/validate-judge-golden.js           compare with the golden
 //   node scripts/validate-judge-golden.js --write   rewrite the golden (unmodified judge only)
 import assert from "node:assert/strict";
@@ -123,10 +124,10 @@ const anchor = (name, calibrationId, measured, sx, sy) => {
 
 /**
  * Run one scenario through the real coordinator.
- * @param {{name:string,mode:"flow"|"boxing",input:"xr"|"camera",seed:number,frameMs:number,latencyMs?:number,reproject?:boolean,sourceResetAtMs?:number|null}} scenario
+ * @param {{name:string,mode:"flow"|"boxing",input:"xr"|"camera",seed:number,frameMs:number,latencyMs?:number,reproject?:boolean,sourceResetAtMs?:number|null,resetBoundaryNote?:boolean}} scenario
  */
 function run(scenario) {
-  const { name, mode, input, seed, frameMs, latencyMs = 0, reproject = false, sourceResetAtMs = null } = scenario;
+  const { name, mode, input, seed, frameMs, latencyMs = 0, reproject = false, sourceResetAtMs = null, resetBoundaryNote = false } = scenario;
   const xr = input === "xr";
   const chart = mode === "flow" ? flowChart(seed, { xr }) : boxingChart(seed, { xr });
   const songEndMs = 1500 + 20000 + 1300;
@@ -136,7 +137,20 @@ function run(scenario) {
   const raw = [...chart.events];
   if (mode === "flow") {
     for (const k of [130, 410, 777, 1201]) if (frames[k] !== undefined) raw.push({ eventId: `edge-start-${k}`, centerTimestampMs: frames[k] - latencyMs + 180, type: "note", hand: k % 2 ? "right" : "left", placement: 5, direction: "down" });
-    if (sourceResetAtMs !== null) { const first = frames.find((t) => t > sourceResetAtMs); const next = frames[frames.indexOf(/** @type {number} */ (first)) + 1]; raw.push({ eventId: "edge-end-reset", centerTimestampMs: next - latencyMs - 1000, type: "note", hand: "left", placement: 6, direction: "up" }); }
+    if (sourceResetAtMs !== null && resetBoundaryNote) {
+      // A source change clears the pose history at the first frame past the reset and does not
+      // record that frame; the next frame is the first fresh entry. The reset-boundary note opens
+      // its window exactly at that entry (center = entry + timingWindowMs), so no pre-reset sample
+      // can reach it and its hit must come from the fresh history. This helper runs before the
+      // chart, whose own notes on the same hand come first in a tie; placement 5 is the cell the
+      // fresh left-hand track is in at that entry, so the contact is the fresh entry itself.
+      // The original edge-end-reset note (center 1000 ms before the next frame's measurement, so
+      // its after-window ends at the fresh entry) stays in flow-camera-expert; there it is hit by
+      // pre-reset samples.
+      const firstReset = frames.findIndex((t) => t > sourceResetAtMs);
+      const firstFresh = frames[firstReset + 1] - latencyMs;
+      raw.push({ eventId: "edge-reset-boundary", centerTimestampMs: firstFresh + Number(defaultFlowColliderSettings.timingWindowMs), type: "note", hand: "left", placement: 5, direction: "left" });
+    } else if (sourceResetAtMs !== null) { const first = frames.find((t) => t > sourceResetAtMs); const next = frames[frames.indexOf(/** @type {number} */ (first)) + 1]; raw.push({ eventId: "edge-end-reset", centerTimestampMs: next - latencyMs - 1000, type: "note", hand: "left", placement: 6, direction: "up" }); }
   }
   raw.sort((a, b) => a.centerTimestampMs - b.centerTimestampMs || (a.eventId < b.eventId ? -1 : 1));
   const tracks = { left: track(chart.keys.left, "left"), right: track(chart.keys.right, "right") };
@@ -223,7 +237,10 @@ const scenarios = [
   { name: "flow-camera-expert", mode: "flow", input: "camera", seed: 23, frameMs: 33, latencyMs: 45, sourceResetAtMs: 11000 },
   { name: "flow-camera-reprojected", mode: "flow", input: "camera", seed: 37, frameMs: 67, latencyMs: 30, reproject: true },
   { name: "boxing-xr-expert", mode: "boxing", input: "xr", seed: 41, frameMs: 11 },
-  { name: "boxing-camera-expert", mode: "boxing", input: "camera", seed: 53, frameMs: 33, latencyMs: 45 }
+  { name: "boxing-camera-expert", mode: "boxing", input: "camera", seed: 53, frameMs: 33, latencyMs: 45 },
+  // Same flow stream as flow-camera-expert, but only the note whose window opens at the first
+  // fresh post-reset history entry is added, so its hit can only come from post-reset samples.
+  { name: "flow-camera-reset-boundary", mode: "flow", input: "camera", seed: 23, frameMs: 33, latencyMs: 45, sourceResetAtMs: 11000, resetBoundaryNote: true }
 ];
 const started = performance.now();
 const results = scenarios.map((scenario) => run(/** @type {never} */ (scenario)));
@@ -251,5 +268,37 @@ if (process.argv.includes("--write")) {
   assert.equal(poses.length, golden.poses.length, "pose probe rows");
   for (const [index, row] of poses.entries()) assert.deepEqual(row, golden.poses[index], `pose probe row ${index} (${row[0]} t=${row[1]})`);
   console.log(`ok pose probe: ${poses.length} rows bit-identical`);
+  // Reset boundary: the note that opens at the first fresh post-reset history entry is judged
+  // after the source change at 11000 ms, against that fresh history only.
+  const resetScenario = scenarios.find((scenario) => scenario.name === "flow-camera-reset-boundary");
+  assert.ok(resetScenario && resetScenario.sourceResetAtMs !== null && resetScenario.sourceResetAtMs !== undefined, "reset boundary scenario");
+  const resetResult = results.find((result) => result.name === "flow-camera-reset-boundary");
+  assert.ok(resetResult, "reset boundary result");
+  const firstReset = framesOf(resetScenario).findIndex((t) => t > Number(resetScenario.sourceResetAtMs));
+  const firstFresh = framesOf(resetScenario)[firstReset + 1] - Number(resetScenario.latencyMs ?? 0);
+  const boundaryCentre = firstFresh + Number(defaultFlowColliderSettings.timingWindowMs);
+  // Judgement row: [eventId, result, tier, timingOffsetMs, committedTimelinePositionMs, evidenceTimestampMs, diagnostics].
+  const boundary = resetResult.judgements.find((row) => row[0] === "edge-reset-boundary");
+  assert.ok(boundary, "reset boundary: the note is judged");
+  assert.equal(boundary[1], "hit", "reset boundary: the note is hit");
+  assert.ok(Number(boundary[4]) > 11000, "reset boundary: judged after the source change at 11000 ms");
+  assert.ok(Number(boundary[5]) >= firstFresh, "reset boundary: hit evidence comes from the fresh post-reset history");
+  // The reported evidence timestamp is the frame that committed the hit; the hit time itself is
+  // the centre plus the timing offset, which must not be earlier than the fresh entry.
+  const hitAt = boundaryCentre + Number(boundary[3]);
+  assert.ok(hitAt >= firstFresh, "reset boundary: the hit time is at or after the fresh post-reset entry");
+  console.log(`ok reset boundary: edge-reset-boundary hit at ${hitAt} ms (centre ${boundaryCentre} ms, first fresh entry ${firstFresh} ms, offset ${boundary[3]} ms), committed ${boundary[4]} ms after the 11000 ms source change`);
   console.log(`judge golden: ${results.length}/${results.length} scenarios identical (${elapsedMs} ms)`);
+}
+
+/**
+ * Frame schedule of one scenario, mirroring run().
+ * @param {{frameMs:number,latencyMs?:number}} scenario
+ * @returns {number[]}
+ */
+function framesOf(scenario) {
+  const { frameMs, latencyMs = 0 } = scenario;
+  const songEndMs = 1500 + 20000 + 1300;
+  const frames = []; for (let t = 10 + latencyMs, i = 0; t < songEndMs; i += 1) { frames.push(t); t += frameMs * (i % 97 === 50 ? 4 : 1) + (i === 600 ? 300 : 0); }
+  return frames;
 }
