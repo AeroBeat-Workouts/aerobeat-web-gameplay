@@ -249,6 +249,31 @@ const settledAt = (R) => ({ R, sigma: 0.25, sections: 60 });
   near(summary.avgStars, (64 * 4 + 43 * 5) / 107, 1e-9, "average stars weighted by notes");
   assert.throws(() => controller.decide({ bar: 28, songSeconds: 56 }), /finished/u);
 }
+{
+  // xi5c0: a settled athlete playing near-perfectly is promoted even though the
+  // rating (still below the next whole star) does not yet target the next chart.
+  for (const [R, from] of [[4.6, 4], [5.6, 5]]) {
+    const early = createDifficultyController({ rating: settledAt(R), sessionMinutesAtStart: 4, firstSongOfSession: false });
+    assert.equal(early.getLevel(), from);
+    for (let bar = 4; bar <= 12; bar += 4) half(early, bar, 1);
+    const up = half(early, 16, 1);
+    assert.equal(up.level, from + 1, `R ${R}: two 100% sections at ${from} step up to ${from + 1} early in a session`);
+    assert.match(up.reason, /up to \d, last two sections 100%, 100%$/u);
+    assert.ok(early.getRating().R < from + 1, "the rating alone would still target the current chart");
+    const later = createDifficultyController({ rating: settledAt(R), sessionMinutesAtStart: 25, firstSongOfSession: false });
+    for (let bar = 4; bar <= 20; bar += 4) half(later, bar, 1);
+    assert.equal(later.getLevel(), from, "after 20 minutes two near-perfect sections are not enough");
+    assert.equal(half(later, 24, 1).level, from + 1, `R ${R}: three near-perfect sections step up to ${from + 1} after 20 minutes`);
+  }
+  // Good-but-not-near-perfect play keeps the rating's own target.
+  const steady = createDifficultyController({ rating: settledAt(4.6), sessionMinutesAtStart: 4, firstSongOfSession: false });
+  for (let bar = 4; bar <= 32; bar += 4) half(steady, bar, 0.9);
+  assert.equal(steady.getLevel(), 4, "90% sections hold at the rating's target");
+  // ExpertPlus stays the ceiling.
+  const top = createDifficultyController({ rating: settledAt(6.6), sessionMinutesAtStart: 4, firstSongOfSession: false });
+  for (let bar = 4; bar <= 32; bar += 4) half(top, bar, 1);
+  assert.equal(top.getLevel(), 6, "no step above ExpertPlus");
+}
 assert.throws(() => createDifficultyController({ rating: newRating(), sessionMinutesAtStart: 0, firstSongOfSession: true }).decide({ bar: 6, songSeconds: 12 }), /multiple of 4/u);
 
 // -------------------------------------------------------- simulated athletes

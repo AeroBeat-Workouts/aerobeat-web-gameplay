@@ -413,12 +413,20 @@ export function createDifficultyController(options) {
     // While the rating is still uncertain, aim at the optimistic end of its
     // doubt (R + σ above the floor) so a new athlete is served charts that can
     // actually measure them; once σ is settled this is exactly floor(R).
-    const target = targetLevel(rating.R + Math.max(0, rating.sigma - C.sigmaFloor));
+    const recent = atLevel.slice(-need);
+    const good = recent.length === need && recent.every((entry) => entry.s >= C.goodSection && entry.longestMissRun <= C.maxGoodMissRun);
+    // A settled rating cannot leave its chart on its own: at stars D a perfect
+    // section adds only K·(1 − expected(R, D)), about 0.007 stars once R nears
+    // D + 1, so near-perfect Hard play never lifted floor(R) to Expert (xi5c0).
+    // Good sections that each hit what an athlete one star higher is expected
+    // to hit (about 97.7%) also step up. After any step down in this song,
+    // including a failed step, only the rating's own target steps up again.
+    const outplayed = good && sectionsSinceStepDown === Number.POSITIVE_INFINITY && recent.every((entry) => entry.s >= expectedHitRate(level + 1, level) - 1e-12);
+    const target = Math.max(targetLevel(rating.R + Math.max(0, rating.sigma - C.sigmaFloor)), outplayed ? Math.min(C.maxLevel, level + 1) : C.minLevel);
     if (target <= level) return note(bar, `hold at ${level}${section ? `, last section ${pct}` : ""}, rating ${fmt(rating.R)}`);
     if (stepUpsStopped) return note(bar, `hold at ${level}, step-ups stopped for this song`);
     if (sectionsSinceStepDown < C.settleSections) return note(bar, `hold at ${level}, settling after a step down`);
-    const recent = atLevel.slice(-need);
-    if (recent.length === need && recent.every((entry) => entry.s >= C.goodSection && entry.longestMissRun <= C.maxGoodMissRun)) {
+    if (good) {
       return change(level + 1, bar, `last ${need === 2 ? "two" : "three"} sections ${recent.map((entry) => `${Math.round(entry.s * 100)}%`).join(", ")}`);
     }
     return note(bar, `hold at ${level}, target ${target} needs ${need} good sections in a row`);
