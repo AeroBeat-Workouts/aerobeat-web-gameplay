@@ -68,7 +68,7 @@ test("render cue samples unequal polyline segments by distance, matching measure
   assert.equal(getKneeHandSequenceView(c, s, 800).sequencePhase, "descent", "clock cue cannot award contact");
 });
 
-test("measured grip completes by holdStart, including fresh delayed evidence but never late samples", () => {
+test("a measured grab counts from ring arrival until the slam starts, but never later", () => {
   assert.ok(Object.isFrozen(config.phases));
   assert.throws(() => createKneeHandSequenceConfig({ ...config, holdDurationMs: 201 }), TypeError);
   const early = step(createKneeHandSequenceState(), -50);
@@ -82,10 +82,13 @@ test("measured grip completes by holdStart, including fresh delayed evidence but
   assert.equal(ready.actualProgress, 0);
   const delayed = frame(200); delayed.timestampMs += 50; delayed.timelinePositionMs += 50;
   assert.equal(advanceKneeHandSequence(config, partial, delayed).phase, "wait");
-  const late = step(step(step(createKneeHandSequenceState(), 1), 101), 201);
+  // Following the rings: taking hold after they arrive still completes the grip.
+  assert.equal(step(step(step(createKneeHandSequenceState(), 200), 300), 399).phase, "hold");
+  assert.equal(step(step(step(createKneeHandSequenceState(), 199), 299), 399).phase, "wait");
+  const late = step(step(step(createKneeHandSequenceState(), 250), 350), 400);
   assert.equal(late.phase, "failed"); assert.equal(late.reason, "hold_incomplete");
-  assert.equal(step(createKneeHandSequenceState(), 250).phase, "failed");
-  assert.equal(step(step(waiting(), 310, 1), 320).phase, "failed");
+  assert.equal(step(createKneeHandSequenceState(), 250).phase, "hold");
+  assert.equal(step(step(waiting(), 310, 1), 320).phase, "hold", "letting go before the slam restarts the hold");
 });
 
 test("hold cannot be inferred from elapsed render time or first late measurement", () => {

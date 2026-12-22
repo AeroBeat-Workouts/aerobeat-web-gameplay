@@ -274,21 +274,22 @@ test("crossed collider pairs, retired domains and missing upper-body modifier re
   c.destroy();
 });
 
-test("canonical grip deadline leaves a full second READY, then measured contact lasts only through recovery", () => {
+test("a grab after the rings arrive scores; one too late for the slam misses; contact lasts through recovery", () => {
   const e = action();
   e.phases = { prepareStartMs: 100, holdStartMs: 2100, descentStartMs: 3100, contactMs: 3700, recoveryEndMs: 4500 };
   e.centerTimestampMs = e.phases.contactMs;
-  for (const start of [1900, 2200]) {
+  for (const start of [1900, 2200, 3000]) {
+    const inTime = start < 3000;
     const c = ready([e]);
     const view = () => c.getSnapshot().kneeHandSequences[0].view;
     for (let t = start; t < 3100; t += 100) {
       send(c, t, 2, { age: 40 });
-      if (t >= 2100) assert.equal(view().sequencePhase, start === 1900 ? "wait" : "failed");
       assert.equal(view().contactTimeMs, null);
     }
+    assert.equal(view().sequencePhase, inTime ? "wait" : "hold");
     for (let t = 3100; t <= 3700; t += 100) send(c, t, (3700 - t) / 300, { leftX: 1.0625, age: 40 });
     send(c, 3800);
-    if (start === 1900) {
+    if (inTime) {
       assert.equal(view().contactTimeMs, 3700);
       assert.deepEqual(view().hands.left.actualPosition, { x: 1.0625, y: 0 });
       assert.equal(view().hands.left.actualProgress, 1);
@@ -298,7 +299,7 @@ test("canonical grip deadline leaves a full second READY, then measured contact 
       assert.equal(view().hands.left.actualPosition, null);
       assert.equal(c.getScorePartitions()[0].misses, 1);
     }
-    send(c, 4499); assert.equal(view().contactTimeMs, start === 1900 ? 3700 : null);
+    send(c, 4499); assert.equal(view().contactTimeMs, inTime ? 3700 : null);
     send(c, 4500); assert.deepEqual(c.getSnapshot().kneeHandSequences, []);
     c.destroy();
   }
@@ -416,7 +417,7 @@ test("singleton passive absence resets its hold and genuine safety loss still pa
   const c = ready([action(["right"])]);
   for (const t of [100, 200, 300, 400, 500]) send(c, t, 2, { onlyHand: "right" });
   c.advance({ timestampMs: 560, clock: clock(550), input: input(null) });
-  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "failed");
+  assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "prepare");
   for (const [t, y] of [[600, 2], [700, 1.5], [800, 1], [900, .5], [1000, 0], [1100, 0]]) send(c, t, y, { onlyHand: "right" });
   assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
   const loss = ready([action(["right"])]); send(loss, 100, 2, { onlyHand: "right" });

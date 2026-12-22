@@ -15,7 +15,7 @@ export function createKneeHandSequenceConfig(value) {
   const times = [value.phases.prepareStartMs, value.phases.holdStartMs, value.phases.descentStartMs, value.phases.contactMs, value.phases.recoveryEndMs];
   const positive = [value.holdDurationMs, value.freshnessMs, value.maxSampleGapMs, value.acquisitionRadius, value.pathRadius, value.terminalRadius, value.maxProgressStep, value.terminalProgress];
   const nonnegative = [value.contactToleranceMs, value.backtrackTolerance];
-  if (!times.every(finite) || times.some((t, i) => i > 0 && t <= times[i - 1]) || !positive.every(n => finite(n) && n > 0) || !nonnegative.every(n => finite(n) && n >= 0) || !finite(value.minimumConfidence) || value.minimumConfidence < 0 || value.minimumConfidence > 1 || value.maxProgressStep > 1 || value.terminalProgress > 1 || value.backtrackTolerance > 1 || value.holdDurationMs > value.phases.holdStartMs - value.phases.prepareStartMs || value.phases.contactMs + value.contactToleranceMs > value.phases.recoveryEndMs) throw new TypeError("Invalid knee hand sequence timing/tolerances");
+  if (!times.every(finite) || times.some((t, i) => i > 0 && t <= times[i - 1]) || !positive.every(n => finite(n) && n > 0) || !nonnegative.every(n => finite(n) && n >= 0) || !finite(value.minimumConfidence) || value.minimumConfidence < 0 || value.minimumConfidence > 1 || value.maxProgressStep > 1 || value.terminalProgress > 1 || value.backtrackTolerance > 1 || value.holdDurationMs > value.phases.descentStartMs - value.phases.holdStartMs || value.phases.contactMs + value.contactToleranceMs > value.phases.recoveryEndMs) throw new TypeError("Invalid knee hand sequence timing/tolerances");
   if (!Array.isArray(value.hands) || value.hands.length < 1 || value.hands.length > 2 || new Set(value.hands).size !== value.hands.length || value.hands.some(hand => hand !== "left" && hand !== "right")) throw new TypeError("Require both hands or one chosen hand");
   const trails = {};
   for (const hand of value.hands) {
@@ -102,7 +102,7 @@ export function advanceKneeHandSequence(config, state, frame) {
   const reset = (/** @type {string} */ reason) => freezeState({
     ...next, reason, holdSinceMs: null, progress: {},
     positions: state.contactTimeMs !== null ? state.positions : Object.freeze({}),
-    phase: state.contactTimeMs !== null ? recoveryPhase : frame.timelinePositionMs < config.phases.holdStartMs ? "prepare" : "failed"
+    phase: state.contactTimeMs !== null ? recoveryPhase : frame.timelinePositionMs < config.phases.descentStartMs ? "prepare" : "failed"
   });
   if (!finite(frame.timestampMs) || !finite(frame.timelinePositionMs)) throw new TypeError("Require finite authoritative clocks");
   if (state.phase === "cancelled" || state.phase === "failed") return freezeState(next);
@@ -139,16 +139,15 @@ export function advanceKneeHandSequence(config, state, frame) {
   if (state.lastMeasurementMs !== null && (measurementMs - state.lastMeasurementMs > config.maxSampleGapMs || songMs - /** @type {number} */ (state.lastSongTimeMs) > config.maxSampleGapMs)) return reset("sample_gap");
   if (songMs < config.phases.prepareStartMs) return freezeState(next);
   if (songMs > config.phases.contactMs + config.contactToleranceMs) return reset("contact_expired");
-  // READY is for keeping a measured grip, not earning one. Use capture time,
-  // so a fresh frame measured at the deadline may arrive after it.
-  if (songMs > config.phases.holdStartMs && state.phase !== "wait" && state.phase !== "descent") return reset("hold_incomplete");
+  // The rings arrive at holdStart. A grab counts until the slam starts, so an
+  // athlete who follows the rings has the whole ready gap to take hold.
+  if (songMs >= config.phases.descentStartMs && state.phase !== "wait" && state.phase !== "descent") return reset("hold_incomplete");
   next.positions = Object.freeze(points);
   const atStart = config.hands.every(hand => distance(points[hand], config.trails[hand][0]) <= config.acquisitionRadius);
   if (songMs < config.phases.descentStartMs) {
     if (!atStart) return reset("early_departure");
     next.holdSinceMs ??= songMs;
     next.phase = songMs - next.holdSinceMs >= config.holdDurationMs ? "wait" : "hold";
-    if (songMs === config.phases.holdStartMs && next.phase !== "wait") return reset("hold_incomplete");
     return freezeState(next);
   }
   next.phase = "descent";
