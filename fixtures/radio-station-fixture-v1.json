@@ -1,0 +1,12 @@
+{
+  "schema": "aerobeat/radio_station_schedule_fixture",
+  "version": 1,
+  "stationId": "warm-up-wave",
+  "date": "2026-12-22",
+  "note": "Synthetic fixture for local-build radio join checks (4cfzk.6.3). Times count from the station day start. Map IDs, hashes, titles and artists are placeholders, not real BeatSaver content.",
+  "slots": [
+    { "i": 0, "startSec": 0, "endSec": 180, "provider": "beatsaver", "mapId": "fixture-a", "versionHash": "0000000000000000000000000000000000000a01", "title": "Fixture Sunrise", "artist": "AeroBeat Fixtures" },
+    { "i": 1, "startSec": 190, "endSec": 400, "provider": "beatsaver", "mapId": "fixture-b", "versionHash": "0000000000000000000000000000000000000b02", "title": "Fixture Tide", "artist": "AeroBeat Fixtures" },
+    { "i": 2, "startSec": 410, "endSec": 575, "provider": "beatsaver", "mapId": "fixture-c", "versionHash": "0000000000000000000000000000000000000c03", "title": "Fixture Glow", "artist": "AeroBeat Fixtures" }
+  ]
+}

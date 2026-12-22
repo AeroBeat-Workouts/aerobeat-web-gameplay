@@ -27,6 +27,7 @@ export const aeroGameplaySessionCapabilities = Object.freeze({
   trackingSafetyPause: true,
   frozenCountdown: true,
   explicitPausedClockSynchronization: true,
+  liveEntry: true,
   flowGrid: true,
   flowColliders: true,
   semanticTrackBoxing: true,

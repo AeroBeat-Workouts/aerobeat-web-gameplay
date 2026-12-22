@@ -56,6 +56,8 @@ const BOXING_COLLIDER_RULESET = "boxing_collider_v1";
 const BOXING_KNEE_RULESET = "boxing_collider_knee_v1";
 /** 0.1.1 (m5ix.25): the VR-controller collider chart (denser 200 ms floor); judged exactly like the no-knee chart. */
 const BOXING_VR_RULESET = "boxing_collider_vr_v1";
+/** Radio live entry: events due at or before go + this grace are never judged and never become misses. */
+const LIVE_GO_GRACE_MS = 500;
 /** @param {unknown} id */
 function isBoxingColliderRuleset(id) { return id === BOXING_COLLIDER_RULESET || id === BOXING_KNEE_RULESET || id === BOXING_VR_RULESET; }
 
@@ -229,6 +231,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let lastVisualTestInteractionEpoch = /** @type {number | null} */ (null);
   const visualTestExcludedEventIds = new Set();
   let seekExcludedThroughMs = -1;
+  /** Radio live entry: countdowns run over still-playing audio and non-judging states follow the moving clock. */
+  let liveEntry = false;
+  /** Song position where the active live countdown goes live; null until scheduled or first counted. */
+  let liveGoPositionMs = /** @type {number | null} */ (null);
+  /** Song position of the run's first live go (partial-run join time). */
+  let liveJoinedAtMs = /** @type {number | null} */ (null);
+  /** Latest live exclusion boundary (go + grace); events at or before it are never judged. */
+  let liveExcludedThroughMs = /** @type {number | null} */ (null);
   let equipmentConfigIdentityValue = /** @type {string | null} */ (null);
   let frameEquipmentPoses = /** @type {ReadonlyMap<string, AeroResolvedEquipmentPose>} */ (new Map());
   /** An accepted publication may repeat on render ticks without becoming new evidence. */
@@ -247,6 +257,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     resume,
     advance,
     synchronizePausedClock,
+    setLiveEntry,
+    goLive,
     seekTo,
     seekAndPlay,
     applyFutureContent,
@@ -785,6 +797,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
           }
         }
       }
+    } else if (liveEntry && sessionPurpose === "play" && enteredState !== "playing" && enteredState !== "countdown" && enteredState !== "completed") {
+      // Live entry (radio): the station never pauses, so the non-judging ghost
+      // preview follows the still-playing audio in calibration and both pauses.
+      timelinePositionMs = clock.positionMs;
     } else if (enteredState !== "playing" && enteredState !== "countdown" && enteredState !== "paused_manual" && enteredState !== "paused_tracking" && state !== "paused_tracking") {
       timelinePositionMs = clock.positionMs;
     }
@@ -829,6 +845,47 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // A completed run becomes a manually paused seek (the transport can rewind
     // and restart). An already-paused run stays paused.
     if (wasCompleted) { state = "paused_manual"; pauseReason = "explicit_seek"; }
+    publish(null);
+    return snapshot;
+  }
+
+  /**
+   * Radio live entry. When enabled, every countdown (initial start, manual
+   * resume and tracking recovery) runs over the still-playing audio clock
+   * instead of the frozen-audio countdown, and non-judging states follow the
+   * moving clock (ghost preview). Disabled sessions keep the frozen countdown.
+   * A station song that starts from its beginning may disable it for the
+   * ordinary frozen gap countdown and enable it again once playing, so a later
+   * pause or tracking loss re-enters live. Changes are refused mid-countdown;
+   * reset() disables it.
+   *
+   * @param {boolean} enabled
+   */
+  function setLiveEntry(enabled) {
+    assertOpen();
+    if (typeof enabled !== "boolean") throw gameplayError("live_entry_invalid", "Live entry must be boolean");
+    if (state === "countdown") throw gameplayError("live_entry_locked", "Live entry cannot change during a countdown");
+    liveEntry = enabled;
+    liveGoPositionMs = null;
+    publish(null);
+    return snapshot;
+  }
+
+  /**
+   * Schedule the go position (song time, usually a beat) of the active live
+   * countdown. Judging turns on at the first advance whose audio clock reaches
+   * it, without moving the timeline or clearing run truth. Events due at or
+   * before go + 500 ms are never judged and never become misses. Without a
+   * call, go is three countdown steps after the countdown's first frame.
+   *
+   * @param {number} goPositionMs
+   */
+  function goLive(goPositionMs) {
+    assertConfigured();
+    const positionMs = requireNonNegativeNumber(goPositionMs, "live_go_position_invalid");
+    if (positionMs > Number.MAX_SAFE_INTEGER) throw gameplayError("live_go_position_invalid", "Go position exceeds the safe gameplay range");
+    if (!liveEntry || state !== "countdown") throw gameplayError("live_entry_state_invalid", "Go live requires an active live-entry countdown");
+    liveGoPositionMs = positionMs;
     publish(null);
     return snapshot;
   }
@@ -1122,6 +1179,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     sessionPurpose = "play";
     sessionInputKind = "camera";
     recordedPlayReplay = false;
+    liveEntry = false;
     state = packageId === null ? "idle" : "calibrating";
     pauseReason = packageId === null ? null : "calibration_required";
     calibrationId = null;
@@ -1499,12 +1557,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     countdownReason = reason;
     countdownStepStartedAtMs = timestampMs;
     countdownTimelinePositionMs = timelinePositionMs;
-    countdown = countdownSnapshot("three", reason, 3, timestampMs, calibrationId);
+    liveGoPositionMs = null;
+    countdown = liveEntry ? liveCountdownSnapshot("three", reason, 3) : countdownSnapshot("three", reason, 3, timestampMs, calibrationId);
     publish(null);
   }
 
-  /** @param {{positionMs: number, playing: boolean}} clock */
+  /** @param {{positionMs: number, playing: boolean, ended: boolean}} clock */
   function advanceCountdown(clock) {
+    if (liveEntry) { advanceLiveCountdown(clock); return; }
     if (clock.playing || clock.positionMs !== countdownTimelinePositionMs) {
       timelinePositionMs = countdownTimelinePositionMs;
       cancelCountdown();
@@ -1527,7 +1587,77 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     }
   }
 
+  /**
+   * Live entry (radio): the 3-2-1 is timed in song time over still-playing
+   * audio. The timeline follows the clock; nothing is judged until go.
+   *
+   * @param {{positionMs: number, playing: boolean, ended: boolean}} clock
+   */
+  function advanceLiveCountdown(clock) {
+    timelinePositionMs = clock.positionMs;
+    countdownTimelinePositionMs = clock.positionMs;
+    if (clock.ended) {
+      cancelCountdown();
+      state = "completed";
+      pauseReason = null;
+      return;
+    }
+    const goPositionMs = liveGoPositionMs ?? clock.positionMs + 3 * countdownStepMs;
+    liveGoPositionMs = goPositionMs;
+    const remainingMs = goPositionMs - clock.positionMs;
+    if (remainingMs > 0) {
+      const value = remainingMs > 2 * countdownStepMs ? 3 : remainingMs > countdownStepMs ? 2 : 1;
+      countdown = liveCountdownSnapshot(value === 3 ? "three" : value === 2 ? "two" : "one", countdownReason, value);
+      return;
+    }
+    enterLivePlay(goPositionMs, clock.positionMs);
+  }
+
+  /**
+   * Turn judging on at the current position without seekTo: run truth and the
+   * timeline stay; only the exclusion boundary moves forward. The boundary
+   * comes from the scheduled go, even when the first frame at or past go is late.
+   *
+   * @param {number} goPositionMs Scheduled go (song time).
+   * @param {number} positionMs Current audio clock position (already the timeline).
+   */
+  function enterLivePlay(goPositionMs, positionMs) {
+    const boundaryMs = goPositionMs + LIVE_GO_GRACE_MS;
+    advanceAuthoredHeadingCut(positionMs);
+    if (authoredModePlan) {
+      if (equipmentConfigIdentityValue !== null) authoredEquipmentIdentities.set(String(variant?.mode), equipmentConfigIdentityValue);
+      selectAuthoredSegment(authoredCursorAt(positionMs));
+      latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null;
+      frameEquipmentPoses = new Map();
+    }
+    seekExcludedThroughMs = Math.max(seekExcludedThroughMs, boundaryMs);
+    liveExcludedThroughMs = Math.max(liveExcludedThroughMs ?? -1, boundaryMs);
+    // Notes, bombs and obstacles that start at or before the boundary are never
+    // judged and never count as misses; an obstacle overlapping go cannot collide.
+    const liveEvents = authoredModePlan ? authoredModePlan.segments.flatMap((segment) => segment.events) : events;
+    // Interval events (walls, squats, weaves) start at their center, so this also excludes them.
+    for (const event of liveEvents) if (Number(event.centerTimestampMs) <= boundaryMs) visualTestExcludedEventIds.add(String(event.eventId));
+    if (liveJoinedAtMs === null) liveJoinedAtMs = goPositionMs;
+    countdown = liveCountdownSnapshot("complete", countdownReason, null);
+    countdownReason = null;
+    liveGoPositionMs = null;
+    state = "playing";
+    pauseReason = null;
+    clearContinuousCollisionHistory();
+  }
+
+  /** @param {"three" | "two" | "one" | "complete"} countdownState @param {AeroCountdownReason | null} reason @param {number | null} value */
+  function liveCountdownSnapshot(countdownState, reason, value) {
+    return Object.freeze({ ...countdownSnapshot(countdownState, reason, value, timestampMs, calibrationId), gameplayTimeFrozen: false });
+  }
+
+  function liveEntrySnapshot() {
+    const preview = liveEntry && (state === "calibrating" || state === "countdown" || state === "paused_manual" || state === "paused_tracking");
+    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, countdownValue: state === "countdown" ? countdown.value : null, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs });
+  }
+
   function cancelCountdown() {
+    liveGoPositionMs = null;
     if (countdown.state !== "inactive" && countdown.state !== "complete") {
       countdown = countdownSnapshot("cancelled", countdownReason, null, timestampMs, calibrationId);
     } else countdown = inactiveCountdown(timestampMs);
@@ -2543,7 +2673,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // 0.0.61 (chgy): per-wrist PRE-push wrist-history for saber orientation.
       // Retained at the top level for authored-direction diagnostics only.
       saberWristHistory: Object.freeze({ left_wrist: exposedLeftWristHistory, right_wrist: exposedRightWristHistory }),
-      scorePartitions: Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))), chartSwaps: Object.freeze([...chartSwaps]), error
+      scorePartitions: Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))), chartSwaps: Object.freeze([...chartSwaps]), error,
+      // Present only for live-entry (radio) sessions or a run that went live, so
+      // ordinary playlist snapshots are unchanged.
+      ...(liveEntry || liveJoinedAtMs !== null ? { live: liveEntrySnapshot() } : {})
     });
   }
 
@@ -2552,7 +2685,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     liveSwapScoreVariant = null; chartSwaps.length = 0;
     authoredEquipmentIdentities.clear();
     if (authoredModePlan) for (const mode of ["flow", "boxing"]) authoredEquipmentIdentities.set(mode, String(/** @type {DataRecord} */ (authoredModePlan.equipmentConfigIdentities[mode]).value));
-    judgedIds.clear(); pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); judgements.length = 0; shadowJudgements.length = 0; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); obstacleStates.clear(); obstacleOutcomes.length = 0; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs);
+    judgedIds.clear(); pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); judgements.length = 0; shadowJudgements.length = 0; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); obstacleStates.clear(); obstacleOutcomes.length = 0; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null;
     if (authoredModePlan) selectAuthoredSegment(authoredCursorAt(0));
     else synchronizeKneeHandSequences(true);
   }
