@@ -259,6 +259,19 @@ The state machine follows the public session states: `idle -> calibrating -> cou
 
 Countdown is a wall-timestamp-driven frozen `3..2..1`. Each numeral remains active for at least one configured countdown step measured from that numeral's actual transition; one sparse or delayed `advance()` can move at most one step, so ordinary exact one-second calls still complete in three seconds while long main-thread gaps cannot skip a numeral. Both the authoritative audio clock's `playing` flag and position must remain frozen. Playback, paused-position drift, a stopped running clock, tracking loss, or lease loss fails closed without moving gameplay time. Ordinary `advance()` calls cannot move a manually paused timeline; assembly uses `seekTo(timestampMs)` after seeking audio for an explicit active or paused scrub. This clears accumulated judgements, scores, hazards and collision/evidence history, excludes events centered at or before the destination, and preserves calibration and the active/paused state with an inactive countdown. The stopped-clock-only `synchronizePausedClock()` aligns a naturally paused timeline with audio without clearing accumulated judgements, score, or private hit hints; assembly uses `seekTo()` for an explicit clean scrub. During play, only the supplied audio clock's `positionSeconds` establishes event timing, and timeline rollback fails closed without rewriting judgement truth. At natural playback stop, an end position below the declared duration by only floating-point rounding units completes the song; a genuinely early stopped clock still pauses. Current public audio snapshots are consumed directly, including an optional own `durationSeconds: undefined` field.
 
+### Radio live entry (`setLiveEntry`, `goLive`)
+
+Radio stations never pause, so an athlete tunes in to a song that is already playing. `setLiveEntry(true)` switches the session to live entry; playlists leave it off (the default, also restored by `reset()`) and keep the frozen-audio countdown above exactly.
+
+With live entry on:
+
+- **Ghost preview.** `calibrating`, `paused_manual` and `paused_tracking` follow the moving audio clock and judge nothing.
+- **Live countdown.** Every countdown (`initial_start`, `manual_resume`, `tracking_resume`) runs over the still-playing clock with `gameplayTimeFrozen: false`. The 3-2-1 is timed in song time toward a go position. Call `goLive(goPositionMs)` during the countdown to set go (for example now + 3 s rounded up to a beat); otherwise go is three countdown steps after the first counted frame.
+- **Go.** At the first frame whose clock reaches go, the session enters `playing` without `seekTo`: score, combo and judgements are kept and the timeline does not move. Notes, bombs and obstacles due at or before go + 500 ms are never judged and never count as misses, so an obstacle overlapping go cannot collide.
+- **Snapshot.** `snapshot.live = { schema: "aerobeat/live_entry_snapshot", version: 1, preview, countdownValue, goPositionMs, joinedAtMs, excludedThroughMs }`. `joinedAtMs` is the run's first go (the partial-run join time); `excludedThroughMs` feeds the renderer's `liveExcludedThroughMs`. The field is absent for ordinary sessions.
+
+A station song that starts from its beginning can use the ordinary frozen countdown in the gap: turn live entry off for it, then on again once playing so a later pause or tracking loss re-enters live. `setLiveEntry` refuses changes during a countdown. `fixtures/radio-station-fixture-v1.json` is a synthetic three-slot station schedule for local-build join checks. `node scripts/validate-live-entry.js` covers this and runs in `npm run test:unit`.
+
 The assembly may inject a media-lease snapshot. Normal Play verifies that its `instanceId` owns camera and audio; Visual Test requires audio ownership only. Gameplay pauses when the purpose-specific lease is unavailable and never acquires, releases, or arbitrates the lease.
 
 ## Judgement Rules

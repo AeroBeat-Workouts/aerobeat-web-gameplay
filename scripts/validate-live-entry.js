@@ -1,0 +1,224 @@
+// @ts-check
+// Radio live entry (4cfzk.6.3): ghost preview over still-playing audio, a 3-2-1 timed in song
+// time, goLive without seekTo, and a go + 500 ms exclusion boundary. One path serves first join,
+// manual-pause resume and tracking recovery. Normal playlists keep the frozen-audio countdown.
+
+import assert from "node:assert/strict";
+import { isCountdownSnapshot, isGameplaySessionSnapshot } from "@aerobeat/web-contracts";
+import { createAeroGameplaySessionCoordinator } from "../src/index.js";
+
+const HASH = "a".repeat(64);
+const SONG_MS = 180_000;
+
+function variant() {
+  return { variantId: "variant", chartId: "chart-variant", mode: "boxing", rulesetId: "boxing_semantic_track_v1", recipeId: "row_family_balanced_height_v1", modifierIds: [], ranked: false, mapHash: { schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: HASH }, scoreIdentityHash: { schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: HASH }, provenance: { baseVariantId: "variant" } };
+}
+/** @param {string} eventId @param {number} centerTimestampMs */
+function hook(eventId, centerTimestampMs) {
+  return { schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: "variant", chartId: "chart-variant", centerTimestampMs, sourceEventIds: [`source-${eventId}`], type: "hook_left" };
+}
+/** @param {readonly ReturnType<typeof hook>[]} events */
+function config(events) {
+  return { packageId: "radio-package", selectedVariant: variant(), resolvedEvents: events, profileIdentity: { schema: "aerobeat/prototype_tuning_identity", version: 1, profileId: "profile", profileVersion: "1", contentHash: HASH, class: "between_run_ruleset", regenerationRequired: false } };
+}
+/** @param {string} name @param {number} cell @param {number} subcell @param {number} measured */
+function anchor(name, cell, subcell, measured) {
+  return { schema: "aerobeat/body_grid_anchor_snapshot", version: 1, anchor: name, calibrationId: "cal-1", measurementTimestampMs: measured, valid: true, confidence: 1, rawX: 0.5, rawY: 0.5, x: 0.5, y: 0.5, cell, subcell };
+}
+/** @param {string} frameId @param {number} measured @param {readonly string[]} actions */
+function evidence(frameId, measured, actions) {
+  const cells = { nose: 1, left_shoulder: 4, right_shoulder: 7, left_elbow: 4, right_elbow: 7, left_wrist: 5, right_wrist: 6 };
+  const subs = { nose: 2, left_shoulder: 16, right_shoulder: 23, left_elbow: 16, right_elbow: 23, left_wrist: 20, right_wrist: 27 };
+  const anchors = Object.entries(cells).map(([name, cell]) => anchor(name, cell, subs[/** @type {keyof typeof subs} */ (name)], measured));
+  return { schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId: "cal-1", measuredSourceFrameId: frameId, measurementTimestampMs: measured, provenance: "measured", activeBoxingActions: [...actions], anchors, entries: [] };
+}
+/** @param {ReturnType<typeof evidence> | null} latestEvidence @param {{paused?: boolean, fresh?: boolean}} [options] */
+function input(latestEvidence, options = {}) {
+  return { calibration: { calibrationId: "cal-1", readiness: "countdown" }, tracking: { gameplayPaused: options.paused === true, freshCalibrationRequired: options.fresh === true }, countdownFrozen: options.paused === true, latestEvidence, straightQualifications: [] };
+}
+/** @param {number} positionMs @param {boolean} playing */
+function clock(positionMs, playing) { return { contextTimeSeconds: positionMs / 1000, positionSeconds: positionMs / 1000, durationSeconds: SONG_MS / 1000, progress: Math.min(1, positionMs / SONG_MS), playing }; }
+
+/** Wall time and song time advance together, like a live station. */
+function station(joinMs) {
+  const offset = 10_000 - joinMs;
+  return { ts: (/** @type {number} */ songMs) => songMs + offset };
+}
+
+/** @param {ReturnType<typeof createAeroGameplaySessionCoordinator>} coordinator */
+function snap(coordinator) {
+  return coordinator.getSnapshot();
+}
+
+/** A matching punch frame at song time `songMs`. */
+function punch(coordinator, at, songMs, frameId) {
+  coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true), input: input(evidence(frameId, at.ts(songMs), ["hook_left"])) });
+}
+
+/**
+ * Tune in at joinMs: ghost preview follows moving audio, then a 3-2-1 in song time to go = join + 3 s.
+ * Every frame during preview and countdown carries a matching punch that must never be judged.
+ */
+function liveJoin(coordinator, events, joinMs) {
+  const at = station(joinMs);
+  coordinator.configureContent(config(events));
+  assert.equal(snap(coordinator).live, undefined, "no live field before live entry is enabled");
+  coordinator.setLiveEntry(true);
+  coordinator.advance({ timestampMs: at.ts(joinMs), clock: clock(joinMs, true), input: input(evidence(`calib-${joinMs}`, at.ts(joinMs), ["hook_left"])) });
+  let s = snap(coordinator);
+  assert.equal(s.session.state, "calibrating");
+  assert.equal(s.session.timelinePositionMs, joinMs, "calibration ghost preview follows the moving audio clock");
+  assert.equal(s.live.preview, true);
+  assert.equal(s.live.countdownValue, null);
+  assert.equal(isGameplaySessionSnapshot(s.session), true);
+  assert.equal(coordinator.requestStart(at.ts(joinMs)).accepted, true);
+  s = snap(coordinator);
+  assert.equal(s.session.state, "countdown");
+  assert.equal(s.countdown.value, 3);
+  assert.equal(s.countdown.gameplayTimeFrozen, false, "live countdown runs over live audio");
+  assert.equal(isCountdownSnapshot(s.countdown), true);
+  const goMs = joinMs + 3000;
+  coordinator.goLive(goMs);
+  assert.equal(snap(coordinator).live.goPositionMs, goMs);
+  for (const [songMs, value] of [[joinMs + 1, 3], [joinMs + 1000, 2], [joinMs + 1999, 2], [joinMs + 2000, 1], [joinMs + 2999, 1]]) {
+    punch(coordinator, at, songMs, `countdown-${songMs}`);
+    s = snap(coordinator);
+    assert.equal(s.session.state, "countdown", `still counting down at ${songMs}`);
+    assert.equal(s.countdown.value, value, `countdown numeral at ${songMs}`);
+    assert.equal(s.live.countdownValue, value);
+    assert.equal(s.live.preview, true);
+    assert.equal(s.session.timelinePositionMs, songMs, "countdown timeline follows the moving audio clock");
+    assert.equal(s.session.pauseReason, null, "live countdown never aborts with countdown_audio_not_frozen");
+  }
+  assert.equal(coordinator.getJudgements().length, 0, "ghost preview and countdown judge nothing while audio plays");
+  coordinator.advance({ timestampMs: at.ts(goMs), clock: clock(goMs, true) });
+  s = snap(coordinator);
+  assert.equal(s.session.state, "playing", "go enters playing");
+  assert.equal(s.session.timelinePositionMs, goMs, "go does not move the timeline");
+  assert.equal(s.countdown.state, "complete");
+  assert.equal(s.live.preview, false);
+  assert.equal(s.live.joinedAtMs, goMs);
+  assert.equal(s.live.excludedThroughMs, goMs + 500);
+  return { at, goMs };
+}
+
+// Join at the start, the middle and the last 20 seconds of a song.
+for (const joinMs of [0, 60_000, 160_000]) {
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: `live-join-${joinMs}` });
+  const goMs = joinMs + 3000;
+  const events = [hook("before-join", Math.max(0, joinMs - 2000)), hook("in-countdown", joinMs + 1500), hook("at-go", goMs), hook("in-grace", goMs + 400), hook("at-boundary", goMs + 500), hook("live-hit", goMs + 1000), hook("live-miss", goMs + 3000)];
+  const { at } = liveJoin(coordinator, events, joinMs);
+  // Matching punches inside the 500 ms grace never score and never miss.
+  punch(coordinator, at, goMs + 400, "grace-400");
+  punch(coordinator, at, goMs + 500, "grace-500");
+  assert.equal(coordinator.getJudgements().length, 0, "notes due within go + 500 ms are not hits");
+  punch(coordinator, at, goMs + 1000, "live-hit-frame");
+  coordinator.advance({ timestampMs: at.ts(goMs + 3500), clock: clock(goMs + 3500, true) });
+  const judgements = coordinator.getJudgements();
+  assert.deepEqual(judgements.map((entry) => [entry.eventId, entry.result]), [["live-hit", "hit"], ["live-miss", "miss"]], "only post-boundary notes are judged; excluded notes never count as misses");
+  const partition = coordinator.getScorePartitions()[0];
+  assert.equal(partition.hits, 1);
+  assert.equal(partition.misses, 1);
+  if (joinMs === 160_000) {
+    coordinator.advance({ timestampMs: at.ts(SONG_MS), clock: clock(SONG_MS, false) });
+    assert.equal(snap(coordinator).session.state, "completed", "a late join still completes at the song end");
+    assert.equal(snap(coordinator).live.joinedAtMs, goMs, "the partial run keeps its join time");
+  }
+}
+
+// Manual pause and tracking loss re-enter through the same live path without resetting the score.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "live-reentry" });
+  const joinMs = 30_000;
+  const events = [hook("first-hit", 34_000), hook("during-pause", 40_000), hook("resume-grace", 47_300), hook("second-hit", 49_000), hook("during-loss", 55_000), hook("recovery-grace", 63_400), hook("third-hit", 66_000)];
+  const { at, goMs } = liveJoin(coordinator, events, joinMs);
+  punch(coordinator, at, 34_000, "first-hit-frame");
+  assert.equal(coordinator.getScorePartitions()[0].hits, 1);
+
+  // Manual pause: the station keeps playing; preview follows audio and nothing is judged or missed.
+  coordinator.pause(at.ts(36_000));
+  for (const songMs of [38_000, 40_000, 42_000]) {
+    punch(coordinator, at, songMs, `pause-${songMs}`);
+    assert.equal(snap(coordinator).session.state, "paused_manual");
+    assert.equal(snap(coordinator).session.timelinePositionMs, songMs, "paused ghost preview follows the moving clock");
+    assert.equal(snap(coordinator).live.preview, true);
+  }
+  assert.equal(coordinator.resume(at.ts(44_000)).accepted, true);
+  assert.equal(snap(coordinator).countdown.reason, "manual_resume");
+  coordinator.goLive(47_000);
+  for (const songMs of [44_000, 45_000, 46_000]) {
+    coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true) });
+    assert.equal(snap(coordinator).session.state, "countdown");
+  }
+  coordinator.advance({ timestampMs: at.ts(47_000), clock: clock(47_000, true) });
+  let s = snap(coordinator);
+  assert.equal(s.session.state, "playing");
+  assert.equal(s.session.timelinePositionMs, 47_000, "resume go keeps the live timeline");
+  assert.equal(s.live.joinedAtMs, goMs, "join time is the first go only");
+  assert.equal(s.live.excludedThroughMs, 47_500);
+  assert.equal(coordinator.getScorePartitions()[0].hits, 1, "resume does not reset the score");
+  punch(coordinator, at, 47_300, "resume-grace-frame");
+  punch(coordinator, at, 49_000, "second-hit-frame");
+
+  // Tracking loss: paused_tracking follows the clock, recovery starts an automatic live countdown.
+  coordinator.advance({ timestampMs: at.ts(52_000), clock: clock(52_000, true), input: input(null, { paused: true, fresh: true }) });
+  assert.equal(snap(coordinator).session.state, "paused_tracking");
+  coordinator.advance({ timestampMs: at.ts(55_000), clock: clock(55_000, true), input: input(null, { paused: true, fresh: true }) });
+  assert.equal(snap(coordinator).session.timelinePositionMs, 55_000, "tracking-loss ghost preview follows the moving clock");
+  assert.equal(snap(coordinator).live.preview, true);
+  coordinator.advance({ timestampMs: at.ts(60_000), clock: clock(60_000, true), input: input(null) });
+  s = snap(coordinator);
+  assert.equal(s.session.state, "countdown");
+  assert.equal(s.countdown.reason, "tracking_resume");
+  assert.equal(s.session.timelinePositionMs, 60_000);
+  // No goLive call: go defaults to three countdown steps after the first counted frame.
+  for (const [songMs, value] of [[60_100, 3], [61_100, 2], [62_100, 1]]) {
+    coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true) });
+    assert.equal(snap(coordinator).countdown.value, value);
+  }
+  coordinator.advance({ timestampMs: at.ts(63_100), clock: clock(63_100, true) });
+  s = snap(coordinator);
+  assert.equal(s.session.state, "playing");
+  assert.equal(s.live.excludedThroughMs, 63_600);
+  punch(coordinator, at, 63_400, "recovery-grace-frame");
+  punch(coordinator, at, 66_000, "third-hit-frame");
+  coordinator.advance({ timestampMs: at.ts(70_000), clock: clock(70_000, true) });
+  assert.deepEqual(coordinator.getJudgements().map((entry) => [entry.eventId, entry.result]), [["first-hit", "hit"], ["second-hit", "hit"], ["third-hit", "hit"]], "pause and tracking-loss notes are never judged or missed");
+  assert.equal(coordinator.getScorePartitions()[0].hits, 3);
+  assert.equal(coordinator.getScorePartitions()[0].misses, 0);
+}
+
+// goLive is only valid during a live countdown; live entry cannot change mid-countdown.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "live-guards" });
+  coordinator.configureContent(config([]));
+  assert.throws(() => coordinator.goLive(1000), /live-entry countdown/u);
+  assert.throws(() => coordinator.setLiveEntry(/** @type {boolean} */ (/** @type {unknown} */ ("yes"))), /boolean/u);
+  coordinator.setLiveEntry(true);
+  coordinator.advance({ timestampMs: 0, clock: clock(0, true), input: input(null) });
+  coordinator.requestStart(0);
+  assert.throws(() => coordinator.setLiveEntry(false), /countdown/u);
+  assert.throws(() => coordinator.goLive(-1), /non-negative/u);
+  coordinator.reset(10);
+  assert.equal(snap(coordinator).live, undefined, "reset disables live entry");
+}
+
+// Normal playlists: the frozen-audio countdown still aborts on playing audio and has no live field.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "normal-countdown" });
+  coordinator.configureContent(config([]));
+  coordinator.setLiveEntry(false);
+  coordinator.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  coordinator.requestStart(0);
+  assert.equal(snap(coordinator).countdown.gameplayTimeFrozen, true);
+  assert.throws(() => coordinator.goLive(3000), /live-entry countdown/u);
+  coordinator.advance({ timestampMs: 10, clock: clock(10, true) });
+  assert.equal(snap(coordinator).session.state, "paused_manual");
+  assert.equal(snap(coordinator).session.pauseReason, "countdown_audio_not_frozen");
+  assert.equal(snap(coordinator).live, undefined);
+  // A normal manual pause still holds the timeline while the clock moves.
+  coordinator.advance({ timestampMs: 20, clock: clock(500, false) });
+  assert.equal(snap(coordinator).session.timelinePositionMs, 0);
+}
+
+console.log("Live entry: ghost preview, song-time 3-2-1, goLive without reset, go+500 ms exclusion, join start/middle/late, pause and tracking re-entry, and unchanged normal countdown passed.");
