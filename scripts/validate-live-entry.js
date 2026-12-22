@@ -69,7 +69,6 @@ function liveJoin(coordinator, events, joinMs) {
   assert.equal(s.session.state, "calibrating");
   assert.equal(s.session.timelinePositionMs, joinMs, "calibration ghost preview follows the moving audio clock");
   assert.equal(s.live.preview, true);
-  assert.equal(s.live.countdownValue, null);
   assert.equal(isGameplaySessionSnapshot(s.session), true);
   assert.equal(coordinator.requestStart(at.ts(joinMs)).accepted, true);
   s = snap(coordinator);
@@ -85,7 +84,6 @@ function liveJoin(coordinator, events, joinMs) {
     s = snap(coordinator);
     assert.equal(s.session.state, "countdown", `still counting down at ${songMs}`);
     assert.equal(s.countdown.value, value, `countdown numeral at ${songMs}`);
-    assert.equal(s.live.countdownValue, value);
     assert.equal(s.live.preview, true);
     assert.equal(s.session.timelinePositionMs, songMs, "countdown timeline follows the moving audio clock");
     assert.equal(s.session.pauseReason, null, "live countdown never aborts with countdown_audio_not_frozen");
@@ -186,6 +184,50 @@ for (const joinMs of [0, 60_000, 160_000]) {
   assert.deepEqual(coordinator.getJudgements().map((entry) => [entry.eventId, entry.result]), [["first-hit", "hit"], ["second-hit", "hit"], ["third-hit", "hit"]], "pause and tracking-loss notes are never judged or missed");
   assert.equal(coordinator.getScorePartitions()[0].hits, 3);
   assert.equal(coordinator.getScorePartitions()[0].misses, 0);
+}
+
+// The song can end during live calibration, a manual pause or a tracking pause: the run completes.
+for (const held of ["calibrating", "paused_manual", "paused_tracking"]) {
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: `live-end-${held}` });
+  const events = [hook("late", SONG_MS - 100)];
+  if (held === "calibrating") {
+    coordinator.configureContent(config(events));
+    coordinator.setLiveEntry(true);
+    coordinator.advance({ timestampMs: 10_000, clock: clock(170_000, true), input: input(null) });
+  } else {
+    const { at } = liveJoin(coordinator, events, 160_000);
+    if (held === "paused_manual") coordinator.pause(at.ts(170_000));
+    else coordinator.advance({ timestampMs: at.ts(170_000), clock: clock(170_000, true), input: input(null, { paused: true, fresh: true }) });
+  }
+  assert.equal(snap(coordinator).session.state, held);
+  coordinator.advance({ timestampMs: 40_000, clock: clock(SONG_MS, false) });
+  assert.equal(snap(coordinator).session.state, "completed", `song end during ${held} completes the run`);
+  assert.equal(snap(coordinator).session.pauseReason, null);
+  assert.equal(coordinator.getJudgements().length, 0);
+}
+
+// A knee hand sequence already preparing at go + 500 ms is excluded, never cancelled and then missed.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "live-knee" });
+  const joinMs = 30_000;
+  const goMs = joinMs + 3000;
+  const trail = (/** @type {number} */ x) => [{ x, y: 2 }, { x, y: 1 }, { x, y: 0 }];
+  /** @param {string} eventId @param {number} prepareStartMs */
+  const knee = (eventId, prepareStartMs) => ({
+    schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: "variant", chartId: "chart-variant", type: "knee_drop_left", endpointSide: "left", placement: { kind: "calibrated_upper_reach", side: "left" }, hands: ["left", "right"],
+    centerTimestampMs: prepareStartMs + 900, phases: { prepareStartMs, holdStartMs: prepareStartMs + 100, descentStartMs: prepareStartMs + 500, contactMs: prepareStartMs + 900, recoveryEndMs: prepareStartMs + 1100 },
+    kneeHandSequence: { trails: { left: trail(1), right: trail(2) }, holdDurationMs: 200, contactToleranceMs: 50, freshnessMs: 80, maxSampleGapMs: 100, minimumConfidence: 0.5, acquisitionRadius: 0.1, pathRadius: 0.1, terminalRadius: 0.1, maxProgressStep: 0.3, backtrackTolerance: 0.05, terminalProgress: 0.95 }
+  });
+  coordinator.configureContent({ ...config([]), selectedVariant: { ...variant(), rulesetId: "boxing_collider_v1", recipeId: null, modifierIds: ["knee_drop_upper_body_v1"] }, resolvedEvents: [knee("preparing-at-go", goMs + 400), knee("after-boundary", goMs + 3000)] });
+  coordinator.setLiveEntry(true);
+  const at = station(joinMs);
+  coordinator.advance({ timestampMs: at.ts(joinMs), clock: clock(joinMs, true), input: input(evidence("knee-calib", at.ts(joinMs), [])) });
+  assert.equal(coordinator.requestStart(at.ts(joinMs)).accepted, true);
+  coordinator.goLive(goMs);
+  const configIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: HASH };
+  const equipmentPoses = ["left_wrist", "right_wrist"].map((role) => ({ role, mode: "boxing", anchor: { x: 4 * 0.5 - 0.5, y: 2.5 - 3 * 0.5, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/glove_obb_v1", configIdentity }));
+  for (let songMs = goMs; songMs <= goMs + 5000; songMs += 100) coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true), input: { ...input(evidence(`knee-${songMs}`, at.ts(songMs), [])), sourceIdentity: "camera" }, equipmentPoses });
+  assert.deepEqual(coordinator.getJudgements().map((entry) => [entry.eventId, entry.result]), [["after-boundary", "miss"]], "a sequence preparing inside the exclusion is never a miss");
 }
 
 // goLive is only valid during a live countdown; live entry cannot change mid-countdown.

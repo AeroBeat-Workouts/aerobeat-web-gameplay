@@ -815,6 +815,13 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // Live entry (radio): the station never pauses, so the non-judging ghost
       // preview follows the still-playing audio in calibration and both pauses.
       timelinePositionMs = clock.positionMs;
+      // The song can also end during live calibration or a live pause.
+      if (clock.ended && (state === "calibrating" || state === "paused_manual" || state === "paused_tracking")) {
+        state = "completed";
+        pauseReason = null;
+        clearContinuousCollisionHistory();
+        deactivateVisualTestInteraction();
+      }
     } else if (enteredState !== "playing" && enteredState !== "countdown" && enteredState !== "paused_manual" && enteredState !== "paused_tracking" && state !== "paused_tracking") {
       timelinePositionMs = clock.positionMs;
     }
@@ -1279,7 +1286,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function singletonKneeHandRole(songMs, sourceEvents = events) {
     const sequences = sourceEvents === events ? [...kneeHandSequences.values()] : sourceEvents.filter((event) => isKneeHandAction(expectedAction(event))).map((event) => ({ event, config: kneeHandConfiguration(event) }));
-    const active = sequences.filter(({ event, config }) => Number(event.centerTimestampMs) > seekExcludedThroughMs && songMs >= config.phases.prepareStartMs && songMs < config.phases.recoveryEndMs);
+    const active = sequences.filter(({ event, config }) => Number(event.centerTimestampMs) > seekExcludedThroughMs && !(liveExcludedThroughMs !== null && config.phases.prepareStartMs <= liveExcludedThroughMs) && songMs >= config.phases.prepareStartMs && songMs < config.phases.recoveryEndMs);
     if (active.length === 0 || active.some(({ config }) => config.hands.length !== 1)) return null;
     const hands = new Set(active.map(({ config }) => config.hands[0]));
     if (hands.size !== 1) return null;
@@ -1651,7 +1658,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // judged and never count as misses; an obstacle overlapping go cannot collide.
     const liveEvents = authoredModePlan ? authoredModePlan.segments.flatMap((segment) => segment.events) : events;
     // Interval events (walls, squats, weaves) start at their center, so this also excludes them.
-    for (const event of liveEvents) if (Number(event.centerTimestampMs) <= boundaryMs) visualTestExcludedEventIds.add(String(event.eventId));
+    // A knee hand sequence whose preparation is due by then could never be acquired: exclude it too.
+    for (const event of liveEvents) if (Number(event.centerTimestampMs) <= boundaryMs || (isKneeHandAction(expectedAction(event)) && kneeHandConfiguration(event).phases.prepareStartMs <= boundaryMs)) visualTestExcludedEventIds.add(String(event.eventId));
     if (liveJoinedAtMs === null) liveJoinedAtMs = goPositionMs;
     countdown = liveCountdownSnapshot("complete", countdownReason, null);
     countdownReason = null;
@@ -1668,7 +1676,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function liveEntrySnapshot() {
     const preview = liveEntry && (state === "calibrating" || state === "countdown" || state === "paused_manual" || state === "paused_tracking");
-    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, countdownValue: state === "countdown" ? countdown.value : null, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs });
+    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs });
   }
 
   function cancelCountdown() {
