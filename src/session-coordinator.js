@@ -1593,8 +1593,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     let list = lists[key];
     if (!list) {
       const items = events.filter((event) => boxing ? event.type === "squat" || event.type === "weave_left" || event.type === "weave_right" : event.type === "obstacle");
-      // An interval starts at its centre when present; direct events without one are judged at once.
-      list = lists[key] = { items, timed: items.every((event) => Number(event.intervalStartTimestampMs) === Number(event.centerTimestampMs)), index: 0 };
+      // A complete interval starts at its centre. A direct event missing either end is judged at once.
+      list = lists[key] = { items, timed: items.every((event) => Number(event.intervalStartTimestampMs) === Number(event.centerTimestampMs) && Number.isFinite(Number(event.intervalEndTimestampMs))), index: 0 };
     }
     return list;
   }

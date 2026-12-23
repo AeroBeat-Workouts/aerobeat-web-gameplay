@@ -256,3 +256,27 @@ if (only !== "golden" && !write) {
     console.log(`ok ${mode}: per-tick work is independent of chart length and history`);
   }
 }
+
+// 3. A direct (not content-runtime) obstacle with a start but no end is still finalized at once.
+//    Skipping it until its centre left a NaN interval that looped forever.
+if (only === undefined && !write) {
+  for (const mode of /** @type {const} */ (["flow", "boxing"])) {
+    const [wall] = obstacles(mode, 4000);
+    const { intervalEndTimestampMs, ...open } = /** @type {any} */ (wall);
+    const event = { ...open, centerTimestampMs: 60000, intervalStartTimestampMs: 60000 };
+    const c = createAeroGameplaySessionCoordinator({ sessionId: `open-${mode}`, countdownStepMs: 1 });
+    c.configureContent({ packageId: `open-${mode}`, selectedVariant: variant(mode, mode === "flow" ? "flow_colliders_v1" : "boxing_collider_v1"), resolvedEvents: resolved(`golden-${mode}`, `golden-${mode}-chart`, [event]) });
+    const clock = (ms, playing) => ({ contextTimeSeconds: ms / 1000, positionSeconds: ms / 1000, playing });
+    const input = { sourceIdentity: "src-a", calibration: { calibrationId: "cal-g", readiness: "countdown" }, tracking: { gameplayPaused: false, freshCalibrationRequired: false }, countdownFrozen: false, latestEvidence: null, straightQualifications: [] };
+    c.advance({ timestampMs: 0, clock: clock(0, false), input });
+    c.requestStart(0, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" });
+    for (const ts of [1, 2, 3]) c.advance({ timestampMs: ts, clock: clock(0, false) });
+    const anchors = [anchor("nose", "cal-g", 20, 2, 2), anchor("left_wrist", "cal-g", 20, 0, 1), anchor("right_wrist", "cal-g", 20, 3, 1)];
+    const evidence = { schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId: "cal-g", measuredSourceFrameId: "src-a:frame:1", measurementTimestampMs: 20, provenance: "measured", activeBoxingActions: [], anchors, entries: [] };
+    const equipmentPoses = ["left_wrist", "right_wrist"].map((role, i) => ({ role, mode, anchor: { x: i ? 3 : 0, y: 1, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: mode === "flow" ? "aerobeat/saber_capsule_v1" : "aerobeat/glove_obb_v1", configIdentity: CONFIG_IDENTITY }));
+    c.advance({ timestampMs: 20, clock: clock(20, true), input: { ...input, latestEvidence: evidence }, equipmentPoses });
+    const outcomes = mode === "flow" ? c.getHazardOutcomes() : c.getObstacleOutcomes();
+    assert.deepEqual(outcomes.map((o) => [o.eventId, o.result, o.committedTimelinePositionMs]), [["w0", "unevaluated_tracking", 20]], `${mode}: open-ended obstacle`);
+    console.log(`ok ${mode}: open-ended obstacle finalized on the first tick`);
+  }
+}
