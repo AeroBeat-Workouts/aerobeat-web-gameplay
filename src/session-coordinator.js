@@ -17,7 +17,7 @@ import {
 } from "@aerobeat/web-contracts";
 import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometry, maximumObstaclesPerChart } from "@aerobeat/web-contracts/obstacle-contracts";
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
-import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
+import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsBounds, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
 import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInwardShare, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity } from "./knee-collider-collision.js";
@@ -90,6 +90,12 @@ const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "knee_drop
  * @property {boolean} [obstaclesEnabled]
  * @property {readonly DataRecord[]} [shadowVariants]
  */
+
+const leftWristRoles = Object.freeze(/** @type {const} */ (["left_wrist"]));
+const rightWristRoles = Object.freeze(/** @type {const} */ (["right_wrist"]));
+const bothWristRoles = Object.freeze(/** @type {const} */ (["left_wrist", "right_wrist"]));
+/** Widest timing window either collider settings contract accepts. */
+const maximumNoteTimingWindowMs = flowColliderSettingsBounds.timingWindowMs.maximum;
 
 /**
  * Create a deterministic per-game session coordinator. Wall timestamps drive safety/countdown;
@@ -174,6 +180,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    * was re-finalized on every 16ms tick, growing `hazardOutcomes` quadratically
    * (~300 MB at 15 min). Cleared with the run truth. */
   const finalizedObstacleIds = new Set();
+  /** t4ia3: the direction predicates read a sample pair and return at once, so one pair is reused. */
+  const directionFrom = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-from", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0 };
+  const directionTo = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-to", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0 };
+  const directionPair = { first: directionFrom, second: directionTo };
+  /** O(1) mirrors of the append-only outcome arrays (cleared with the run truth). */
+  const obstacleOutcomeIds = new Set();
+  const bombOutcomeIds = new Set();
+  /** t4ia3: judgedIds kept in compareCodePoints order, so publishing never re-sorts the set. */
+  const sortedJudgedIds = /** @type {string[]} */ ([]);
+  /** t4ia3: per chart array, the leading events each finalize loop can never act on again.
+   * Judgements, outcomes and exclusions only accumulate until clearRunTruth drops the cursors. */
+  let colliderCursors = new WeakMap();
+  let obstacleLists = new WeakMap();
   /** 0.0.61 (kpxg): true when a `hazardOutcomes` push happened since the last
    * sort. The per-tick hazard sort is skipped when false (a no-op on an already
    * sorted array) — kills the late-song O(n log n) churn over the outcome array.
@@ -242,7 +261,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let equipmentConfigIdentityValue = /** @type {string | null} */ (null);
   let frameEquipmentPoses = /** @type {ReadonlyMap<string, AeroResolvedEquipmentPose>} */ (new Map());
   /** An accepted publication may repeat on render ticks without becoming new evidence. */
-  let lastColliderPublication = /** @type {Readonly<{sourceIdentity:string,calibrationId:string,evidenceJson:string,poses:ReadonlyMap<string,AeroResolvedEquipmentPose>}> | null} */ (null);
+  let lastColliderPublication = /** The evidence is the coordinator's own validated clone; its JSON is built only when a repeat is compared.
+   * @type {{sourceIdentity:string,calibrationId:string,evidence:AeroGameplayEvidenceSnapshot,evidenceJson:string|null,poses:ReadonlyMap<string,AeroResolvedEquipmentPose>} | null} */ (null);
   let colliderIdleFrame = false;
   // 14zh3: share the unchanged frozen snapshot collections between publishes. Every flag is
   // invalidated only at the mutating call sites (push, sort, clear, replace); a per-frame
@@ -794,21 +814,6 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
             judgeLiveEvents();
           }
           if (sessionPurpose === "play") judgeShadowEvents();
-          // Count each completed event once, regardless of its outcome channel:
-          // notes in judgedIds, Boxing/classic Flow obstacles in obstacleOutcomes,
-          // and Flow collider bombs/walls in hazardOutcomes. A Boxing obstacle
-          // needs no synthetic note judgement to finish. Track end remains the
-          // completion authority; resolved events alone cannot end a song.
-          const completedEventIds = new Set(judgedIds);
-          for (const eventId of visualTestExcludedEventIds) completedEventIds.add(eventId);
-          for (const outcome of obstacleOutcomes) completedEventIds.add(String(outcome.eventId));
-          if (!obstaclesEnabled) for (const event of events) if (event.type === "squat" || event.type === "weave_left" || event.type === "weave_right") completedEventIds.add(String(event.eventId));
-          for (const outcome of hazardOutcomes) completedEventIds.add(String(outcome.eventId));
-          if (events.length > 0 && completedEventIds.size + suppressedObstacleCount() >= events.length && clock.ended) {
-            state = "completed";
-            pauseReason = null;
-            deactivateVisualTestInteraction();
-          }
         }
       }
     } else if (liveEntry && sessionPurpose === "play" && enteredState !== "playing" && enteredState !== "countdown" && enteredState !== "completed") {
@@ -1285,6 +1290,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    * @param {number} songMs @param {readonly DataRecord[]} [sourceEvents] @returns {"left_wrist"|"right_wrist"|null}
    */
   function singletonKneeHandRole(songMs, sourceEvents = events) {
+    if (sourceEvents === events && kneeHandSequences.size === 0) return null;
     const sequences = sourceEvents === events ? [...kneeHandSequences.values()] : sourceEvents.filter((event) => isKneeHandAction(expectedAction(event))).map((event) => ({ event, config: kneeHandConfiguration(event) }));
     const active = sequences.filter(({ event, config }) => Number(event.centerTimestampMs) > seekExcludedThroughMs && !(liveExcludedThroughMs !== null && config.phases.prepareStartMs <= liveExcludedThroughMs) && songMs >= config.phases.prepareStartMs && songMs < config.phases.recoveryEndMs);
     if (active.length === 0 || active.some(({ config }) => config.hands.length !== 1)) return null;
@@ -1369,7 +1375,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const input = /** @type {DataRecord} */ (normalizedInput.input);
     if (input.sourceIdentity !== prior.sourceIdentity) return false;
     const candidate = /** @type {DataRecord | null} */ (normalizedInput.candidate);
-    if (candidate !== null && (candidate.provenance !== "measured" || JSON.stringify(candidate) !== prior.evidenceJson)) return false;
+    if (candidate !== null && (candidate.provenance !== "measured" || JSON.stringify(candidate) !== (prior.evidenceJson ??= JSON.stringify(prior.evidence)))) return false;
     // An explicitly absent measurement needs no equipment observation. Held
     // poses still need the accepted anchor/mode/config. Their valid rotation or
     // scale may evolve on render ticks, but cannot add evidence or score here.
@@ -1382,7 +1388,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   }
 
   function rememberColliderPublication() {
-    if (latestEvidence?.provenance === "measured" && lastInput) lastColliderPublication = Object.freeze({ sourceIdentity: String(lastInput.sourceIdentity), calibrationId: latestEvidence.calibrationId, evidenceJson: JSON.stringify(latestEvidence), poses: new Map(frameEquipmentPoses) });
+    if (latestEvidence?.provenance === "measured" && lastInput) lastColliderPublication = { sourceIdentity: String(lastInput.sourceIdentity), calibrationId: latestEvidence.calibrationId, evidence: latestEvidence, evidenceJson: null, poses: frameEquipmentPoses };
   }
 
   /** @param {ReadonlyMap<string, AeroResolvedEquipmentPose>} poses */
@@ -1398,9 +1404,9 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   /** Only chart-bound chosen-hand runs can omit the inactive measured pose. @param {DataRecord | null} [selected] @returns {readonly ("left_wrist" | "right_wrist")[]} */
   function requiredEquipmentRoles(selected = variant) {
-    if (selected?.modifierIds.includes("one_handed_left")) return ["left_wrist"];
-    if (selected?.modifierIds.includes("one_handed_right")) return ["right_wrist"];
-    return ["left_wrist", "right_wrist"];
+    if (selected?.modifierIds.includes("one_handed_left")) return leftWristRoles;
+    if (selected?.modifierIds.includes("one_handed_right")) return rightWristRoles;
+    return bothWristRoles;
   }
 
   /** @param {"left_wrist" | "right_wrist"} role */
@@ -1687,7 +1693,70 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     countdownReason = null;
   }
 
-  function suppressedObstacleCount() { return variant?.mode === "flow" && (!obstaclesEnabled || variant.modifierIds.includes("no_obstacles") || variant.modifierIds.includes("obstacle_visual_only")) ? events.filter((event) => event.type === "obstacle").length : 0; }
+  /** First index of the time-sorted chart whose centre is at or after `ms`. @param {number} ms */
+  function firstEventIndexAtOrAfter(ms) {
+    let low = 0, high = events.length;
+    while (low < high) { const mid = (low + high) >> 1; if (Number(events[mid].centerTimestampMs) < ms) low = mid + 1; else high = mid; }
+    return low;
+  }
+
+  /** Never actionable again for the note finalize loops or the bomb tracker. @param {DataRecord} event */
+  function colliderEventSettled(event) {
+    const eventId = String(event.eventId);
+    if (visualTestExcludedEventIds.has(eventId)) return true;
+    if (variant?.rulesetId === FLOW_COLLIDER_RULESET) {
+      if (event.type === "bomb") return bombOutcomeIds.has(eventId);
+      return event.type !== "note" && event.type !== "arc" && event.type !== "burst" || judgedIds.has(eventId);
+    }
+    if (judgedIds.has(eventId)) return true;
+    const action = expectedAction(event);
+    return action === "squat" || action === "weave_left" || action === "weave_right" || isKneeHandAction(action);
+  }
+
+  /** Advance past the settled prefix of the current chart. A cursor belongs to one chart array
+   * and ruleset family, and is dropped with the run truth. */
+  function colliderCursor() {
+    const family = variant?.rulesetId === FLOW_COLLIDER_RULESET ? "flow" : "boxing";
+    let cursor = colliderCursors.get(events);
+    if (!cursor || cursor.family !== family) { cursor = { family, index: 0 }; colliderCursors.set(events, cursor); }
+    while (cursor.index < events.length && colliderEventSettled(events[cursor.index])) cursor.index += 1;
+    return cursor.index;
+  }
+
+  /** Obstacles of the current chart, in chart order. @param {boolean} boxing */
+  function chartObstacles(boxing) {
+    let lists = obstacleLists.get(events);
+    if (!lists) { lists = {}; obstacleLists.set(events, lists); }
+    const key = boxing ? "boxing" : "flow";
+    let list = lists[key];
+    if (!list) {
+      const items = events.filter((event) => boxing ? event.type === "squat" || event.type === "weave_left" || event.type === "weave_right" : event.type === "obstacle");
+      // A complete interval starts at its centre. A direct event missing either end is judged at once.
+      list = lists[key] = { items, timed: items.every((event) => Number(event.intervalStartTimestampMs) === Number(event.centerTimestampMs) && Number.isFinite(Number(event.intervalEndTimestampMs))), index: 0 };
+    }
+    return list;
+  }
+
+  /** Unfinalized obstacles that can matter at the current position, or null when none remain at all.
+   * Future obstacles cannot be touched or covered, so only their existence is reported. @param {boolean} boxing */
+  function pendingObstacles(boxing) {
+    const list = chartObstacles(boxing), items = list.items;
+    while (list.index < items.length) {
+      const eventId = String(items[list.index].eventId);
+      if (!(visualTestExcludedEventIds.has(eventId) || obstacleOutcomeIds.has(eventId) || !boxing && finalizedObstacleIds.has(eventId))) break;
+      list.index += 1;
+    }
+    let found = false;
+    /** @type {DataRecord[]} */ const near = [];
+    for (let index = list.index; index < items.length; index += 1) {
+      const event = items[index], eventId = String(event.eventId);
+      if (!productionEventEligible(event) || obstacleOutcomeIds.has(eventId) || !boxing && finalizedObstacleIds.has(eventId)) continue;
+      found = true;
+      if (list.timed && Number(event.centerTimestampMs) > timelinePositionMs) break;
+      near.push(event);
+    }
+    return found ? near : null;
+  }
 
   function evaluateFlowObstacles() {
     if (!variant || variant.mode !== "flow" || !obstaclesEnabled || !productionJudgementEnabled() || variant.modifierIds.includes("no_obstacles") || variant.modifierIds.includes("obstacle_visual_only")) return;
@@ -1695,8 +1764,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     // never `obstacleOutcomes`, so the `obstacleOutcomes` scan alone let every
     // expired wall re-finalize every tick. Exclude finalized wall ids via the
     // O(1) `finalizedObstacleIds` Set so each wall finalizes exactly once.
-    const obstacles = events.filter((event) => productionEventEligible(event) && event.type === "obstacle" && !finalizedObstacleIds.has(String(event.eventId)) && !obstacleOutcomes.some((outcome) => outcome.eventId === event.eventId));
-    if (obstacles.length === 0) return;
+    const obstacles = pendingObstacles(false);
+    if (obstacles === null) return;
     /** @type {NoseSample | null} */
     const sample = latestEvidence ? measuredNoseSample(/** @type {DataRecord} */ (latestEvidence), timelinePositionMs, timestampMs) : null;
     /* F4 (0.0.60): frozen frames hold the last measured nose position, so the
@@ -1806,8 +1875,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
    */
   function evaluateBoxingObstacles() {
     if (!variant || variant.mode !== "boxing" || !isBoxingColliderRuleset(variant.rulesetId) || !obstaclesEnabled || !productionJudgementEnabled()) return;
-    const obstacles = events.filter((event) => productionEventEligible(event) && (event.type === "squat" || event.type === "weave_left" || event.type === "weave_right") && !obstacleOutcomes.some((outcome) => outcome.eventId === event.eventId));
-    if (obstacles.length === 0) return;
+    const obstacles = pendingObstacles(true);
+    if (obstacles === null) return;
     /** @type {NoseSample | null} */
     const sample = latestEvidence ? measuredNoseSample(/** @type {DataRecord} */ (latestEvidence), timelinePositionMs, timestampMs) : null;
     if (!sample || sample.calibrationId !== calibrationId || !lastInput) { previousNoseSample = null; occupiedObstacleIds.clear(); releaseHazardContact(timelinePositionMs); finalizeBoxingObstacles(obstacles); return; }
@@ -1924,6 +1993,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       const tracker = obstacleStates.get(eventId) ?? { coverage: Object.freeze([]), contact: Object.freeze([]), firstContactTimelinePositionMs: null, contactEpisodeId: null, evidenceFrameId: null, calibrationId: null, consequenceApplied: false };
       const result = tracker.contact.length > 0 ? "contact" : coversInterval(tracker.coverage, Number(obstacle.intervalStartTimestampMs), Number(obstacle.intervalEndTimestampMs)) ? "avoided" : "unevaluated_tracking";
       const contactDurationMs = tracker.contact.reduce((total, interval) => total + interval.endMs - interval.startMs, 0);
+      obstacleOutcomeIds.add(eventId);
       obstacleOutcomes.push(Object.freeze({ schema: "aerobeat/obstacle_outcome", version: 1, eventId, rulesetId: variant?.rulesetId, result, intervalStartTimestampMs: Number(obstacle.intervalStartTimestampMs), intervalEndTimestampMs: Number(obstacle.intervalEndTimestampMs), committedTimelinePositionMs: timelinePositionMs, firstContactTimelinePositionMs: tracker.firstContactTimelinePositionMs, contactDurationMs, contactEpisodeId: tracker.contactEpisodeId, evidenceFrameId: result === "contact" ? tracker.evidenceFrameId : null, calibrationId: result === "contact" ? tracker.calibrationId : null, consequenceApplied: tracker.consequenceApplied }));
       obstacleOutcomesUnsorted = true; obstacleOutcomesDirty = true;
       occupiedObstacleIds.delete(eventId);
@@ -1999,7 +2069,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const outcome = Object.freeze({ schema: "aerobeat/flow_hazard_outcome", version: 1, eventId, rulesetId: FLOW_COLLIDER_RULESET, kind: "wall", result, committedTimelinePositionMs: timelinePositionMs, firstContactTimelinePositionMs: tracker.firstContactTimelinePositionMs, consequenceApplied: tracker.consequenceApplied });
         hazardOutcomes.push(outcome); hazardOutcomesDirty = true; finalizedObstacleIds.add(eventId);
         hazardOutcomesCacheDirty = true;
-      } else obstacleOutcomes.push(Object.freeze({ schema: "aerobeat/obstacle_outcome", version: 1, eventId, rulesetId: String(variant?.rulesetId ?? FLOW_COLLIDER_RULESET), result, intervalStartTimestampMs: Number(obstacle.intervalStartTimestampMs), intervalEndTimestampMs: Number(obstacle.intervalEndTimestampMs), committedTimelinePositionMs: timelinePositionMs, firstContactTimelinePositionMs: tracker.firstContactTimelinePositionMs, contactDurationMs, contactEpisodeId: tracker.contactEpisodeId, evidenceFrameId: result === "contact" ? tracker.evidenceFrameId : null, calibrationId: result === "contact" ? tracker.calibrationId : null, consequenceApplied: tracker.consequenceApplied }));
+      } else {
+        obstacleOutcomeIds.add(eventId);
+        obstacleOutcomes.push(Object.freeze({ schema: "aerobeat/obstacle_outcome", version: 1, eventId, rulesetId: String(variant?.rulesetId ?? FLOW_COLLIDER_RULESET), result, intervalStartTimestampMs: Number(obstacle.intervalStartTimestampMs), intervalEndTimestampMs: Number(obstacle.intervalEndTimestampMs), committedTimelinePositionMs: timelinePositionMs, firstContactTimelinePositionMs: tracker.firstContactTimelinePositionMs, contactDurationMs, contactEpisodeId: tracker.contactEpisodeId, evidenceFrameId: result === "contact" ? tracker.evidenceFrameId : null, calibrationId: result === "contact" ? tracker.calibrationId : null, consequenceApplied: tracker.consequenceApplied }));
+      }
       obstacleOutcomesUnsorted = true; obstacleOutcomesDirty = true;
       occupiedObstacleIds.delete(eventId); obstacleStates.delete(eventId);
       if (occupiedObstacleIds.size === 0) releaseHazardContact(timelinePositionMs);
@@ -2055,7 +2128,11 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const evaluationRightPoseHistory = evaluationPoseHistoryForRole("right_wrist", right);
     /** @type {{event:DataRecord,contact:Readonly<{firstContactMs:number,hitDepthHalf:"front"|"back"}>,poseHistory:ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>,windowMs:number,volume:{scale:number,depthForward:number,depthBackward:number},afterWindowMs:number|null,hand:"left"|"right"}[]} */ const candidates = [];
     /** @type {string[]} */ const nearMisses = [];
-    for (const event of events) {
+    // Only notes whose window can reach the pose histories (the exact skip below) are visited.
+    const [fromMs, toMs] = noteWindowBounds(evaluationLeftPoseHistory, evaluationRightPoseHistory);
+    for (let index = firstEventIndexAtOrAfter(fromMs); index < events.length; index += 1) {
+      const event = events[index];
+      if (Number(event.centerTimestampMs) > toMs) break;
       if (!productionEventEligible(event) || judgedIds.has(String(event.eventId)) || event.type !== "note") continue;
       const eventSettings = flowColliderSettingsForEvent(event);
       const hand = event.hand === "right" ? "right" : "left";
@@ -2113,6 +2190,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     previousLeftWristSample = left; previousRightWristSample = right; lastColliderFrame = frame; satisfyWristRecoveryBaselines(left, right);
     leftWristHistory = pushJudgeHistory(leftWristHistory, left); rightWristHistory = pushJudgeHistory(rightWristHistory, right);
     finalizeColliderEvents();
+  }
+
+  /**
+   * Centre range outside which no swept test can have a sample: after `toMs` even the widest
+   * timing window starts past both histories; before `fromMs` even the Play deadline
+   * (centre + 1000 ms) ended before both.
+   * @param {ReadonlyArray<Readonly<{t:number}>>} left @param {ReadonlyArray<Readonly<{t:number}>>} right @returns {[number, number]}
+   */
+  function noteWindowBounds(left, right) {
+    let first = Infinity, last = -Infinity;
+    if (left.length > 0) { first = left[0].t; last = left[left.length - 1].t; }
+    if (right.length > 0) { first = Math.min(first, right[0].t); last = Math.max(last, right[right.length - 1].t); }
+    return [first - Math.max(1000, maximumNoteTimingWindowMs), last + maximumNoteTimingWindowMs];
   }
 
   /**
@@ -2183,6 +2273,14 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     return pose && sample ? Object.freeze([Object.freeze({ t: sample.songTimeMs, pose })]) : Object.freeze([]);
   }
 
+  /** @param {typeof directionFrom} target @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} t @param {ColliderSample} current */
+  function fillDirectionSample(target, history, t, current) {
+    const stored = resolvePoseAnchorAt(history, t, target);
+    if (stored !== undefined) { target.sx = stored.x; target.sy = stored.y; }
+    target.songTimeMs = t; target.measurementTimestampMs = current.measurementTimestampMs + (t - current.songTimeMs);
+    target.sourceIdentity = current.sourceIdentity; target.calibrationId = current.calibrationId;
+  }
+
   /**
    * Use the collision spline's nearby motion, not the webcam's whole sparse
    * gap, for the existing authored-direction predicate. These private samples
@@ -2198,16 +2296,18 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const from = Math.max(history[0].t, contactMs - maximumColliderSampleGapMs / 2);
     const to = Math.min(history[history.length - 1].t, contactMs + maximumColliderSampleGapMs / 2);
     if (from >= to) return Object.freeze({ first: null, second: current });
-    const sampleAt = (t, suffix) => {
-      const anchor = resolvePoseAnchorAt(history, t);
-      return Object.freeze({ ...current, songTimeMs: t, measurementTimestampMs: current.measurementTimestampMs + (t - current.songTimeMs), sourceFrameId: `spline-direction-${suffix}`, sx: anchor.x, sy: anchor.y });
-    };
-    return Object.freeze({ first: sampleAt(from, "from"), second: sampleAt(to, "to") });
+    fillDirectionSample(directionFrom, history, from, current);
+    fillDirectionSample(directionTo, history, to, current);
+    return directionPair;
   }
 
   /** @param {ColliderSample | null} left @param {ColliderSample | null} right @param {ColliderSample | null} priorLeft @param {ColliderSample | null} priorRight @param {boolean} evaluateLeft @param {boolean} evaluateRight */
   function evaluateColliderBombs(left, right, priorLeft, priorRight, evaluateLeft, evaluateRight) {
-    for (const bomb of events.filter((event) => productionEventEligible(event) && event.type === "bomb" && !hazardOutcomes.some((outcome) => outcome.kind === "bomb" && outcome.eventId === event.eventId))) {
+    for (let index = colliderCursor(); index < events.length; index += 1) {
+      const bomb = events[index];
+      // A bomb further ahead than the widest window can be neither touched nor covered yet.
+      if (Number(bomb.centerTimestampMs) - maximumNoteTimingWindowMs > timelinePositionMs) break;
+      if (!productionEventEligible(bomb) || bomb.type !== "bomb" || bombOutcomeIds.has(String(bomb.eventId))) continue;
       const eventId = String(bomb.eventId); const settings = flowColliderSettingsForEvent(bomb); const windowMs = Number(settings.timingWindowMs); const start = Number(bomb.centerTimestampMs) - windowMs; const end = colliderBackFaceTimestampMs(Number(bomb.centerTimestampMs), windowMs);
       let tracker = bombStates.get(eventId) ?? { leftCoverage: Object.freeze([]), rightCoverage: Object.freeze([]), contactTimelinePositionMs: null, consequenceApplied: false };
       const leftContinuous = evaluateLeft && left !== null && isContinuousColliderSegment(priorLeft, left); const rightContinuous = evaluateRight && right !== null && isContinuousColliderSegment(priorRight, right);
@@ -2217,10 +2317,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       // remain the independent note authority and never extend bomb reach.
       const leftContact = !evaluateLeft || left === null ? null : wristBombSphereContactsFlowTarget(bomb, left, settings) ? left.songTimeMs : null;
       const rightContact = !evaluateRight || right === null ? null : wristBombSphereContactsFlowTarget(bomb, right, settings) ? right.songTimeMs : null;
-      const contact = [leftContact, rightContact].filter((value) => value !== null).sort((a, b) => Number(a) - Number(b))[0];
+      const contact = leftContact === null ? rightContact ?? undefined : rightContact === null ? leftContact : Math.min(Number(leftContact), Number(rightContact));
       if (contact !== undefined && tracker.contactTimelinePositionMs === null) {
         tracker = { ...tracker, contactTimelinePositionMs: Number(contact), consequenceApplied: true };
-        hazardOutcomes.push(Object.freeze({ schema: "aerobeat/flow_hazard_outcome", version: 1, eventId, rulesetId: FLOW_COLLIDER_RULESET, kind: "bomb", result: "contact", committedTimelinePositionMs: timelinePositionMs, consequenceApplied: true })); hazardOutcomesDirty = true;
+        hazardOutcomes.push(Object.freeze({ schema: "aerobeat/flow_hazard_outcome", version: 1, eventId, rulesetId: FLOW_COLLIDER_RULESET, kind: "bomb", result: "contact", committedTimelinePositionMs: timelinePositionMs, consequenceApplied: true })); hazardOutcomesDirty = true; bombOutcomeIds.add(eventId);
         hazardOutcomesCacheDirty = true;
         pendingHazardBreak = true; pendingBombContacts += 1;
       }
@@ -2230,16 +2330,19 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function finalizeColliderEvents() {
     if (!variant || variant.rulesetId !== FLOW_COLLIDER_RULESET) return;
-    for (const event of events) {
+    for (let index = colliderCursor(); index < events.length; index += 1) {
+      const event = events[index];
+      // Every deadline is at or after the centre.
+      if (Number(event.centerTimestampMs) > timelinePositionMs) break;
       if (!productionEventEligible(event)) continue;
       const eventId = String(event.eventId); const settings = flowColliderSettingsForEvent(event); const center = Number(event.centerTimestampMs); const windowMs = Number(settings.timingWindowMs);
       const late = event.type === "note" ? effectivePlayNoteAfterWindowMs(center, windowMs) : colliderBackFaceTimestampMs(center, windowMs);
       if (event.type === "note" && !judgedIds.has(eventId) && timelinePositionMs > late) recordJudgementAt(event, "miss", pendingFlowNearIds.has(eventId) ? Object.freeze(["near_timing"]) : colliderMissDiagnostics(event), null, false, null);
       else if ((event.type === "arc" || event.type === "burst") && !judgedIds.has(eventId) && timelinePositionMs >= Number(event.centerTimestampMs)) recordJudgement(event, "ignored", Object.freeze([]), null, false);
-      else if (event.type === "bomb" && timelinePositionMs > late && !hazardOutcomes.some((outcome) => outcome.kind === "bomb" && outcome.eventId === eventId)) {
+      else if (event.type === "bomb" && timelinePositionMs > late && !bombOutcomeIds.has(eventId)) {
         const tracker = bombStates.get(eventId) ?? { leftCoverage: [], rightCoverage: [], contactTimelinePositionMs: null, consequenceApplied: false };
         const result = coversInterval(tracker.leftCoverage, Number(event.centerTimestampMs) - Number(settings.timingWindowMs), late) && coversInterval(tracker.rightCoverage, Number(event.centerTimestampMs) - Number(settings.timingWindowMs), late) ? "avoided" : "unevaluated_tracking";
-        hazardOutcomes.push(Object.freeze({ schema: "aerobeat/flow_hazard_outcome", version: 1, eventId, rulesetId: FLOW_COLLIDER_RULESET, kind: "bomb", result, committedTimelinePositionMs: timelinePositionMs, consequenceApplied: false })); hazardOutcomesDirty = true;
+        hazardOutcomes.push(Object.freeze({ schema: "aerobeat/flow_hazard_outcome", version: 1, eventId, rulesetId: FLOW_COLLIDER_RULESET, kind: "bomb", result, committedTimelinePositionMs: timelinePositionMs, consequenceApplied: false })); hazardOutcomesDirty = true; bombOutcomeIds.add(eventId);
         hazardOutcomesCacheDirty = true;
         bombStates.delete(eventId);
       }
@@ -2329,7 +2432,11 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const evaluationRightPoseHistory = evaluationPoseHistoryForRole("right_wrist", right);
     /** @type {{event:DataRecord,evidence:ColliderSample,contactMs:number,hand:"left"|"right",hitDepthHalf:"front"|"back"}[]} */ const candidates = [];
     /** @type {{event:DataRecord,evidence:ColliderSample,contactMs:number,leftContact:boolean,rightContact:boolean,hitDepthHalf:"front"|"back"}[]} */ const guardCandidates = [];
-    for (const event of events) {
+    // Only notes and guards whose window can reach the pose histories are visited.
+    const [fromMs, toMs] = noteWindowBounds(evaluationLeftPoseHistory, evaluationRightPoseHistory);
+    for (let index = firstEventIndexAtOrAfter(fromMs); index < events.length; index += 1) {
+      const event = events[index];
+      if (Number(event.centerTimestampMs) > toMs) break;
       if (!productionEventEligible(event) || judgedIds.has(String(event.eventId))) continue;
       const action = expectedAction(event);
       if (!obstaclesEnabled && (action === "squat" || action === "weave_left" || action === "weave_right")) continue;
@@ -2475,7 +2582,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function finalizeBoxingColliderEvents() {
     if (!variant || !isBoxingColliderRuleset(variant.rulesetId)) return;
-    for (const event of events) {
+    for (let index = colliderCursor(); index < events.length; index += 1) {
+      const event = events[index];
+      // Every deadline is at or after the centre.
+      if (Number(event.centerTimestampMs) > timelinePositionMs) break;
       if (!productionEventEligible(event)) continue;
       const eventId = String(event.eventId);
       if (judgedIds.has(eventId)) continue;
@@ -2498,6 +2608,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
 
   function judgeLiveEvents() {
     for (const event of events) {
+      // Time-sorted: nothing this far ahead can be hit, ignored or missed yet.
+      if (Number(event.centerTimestampMs) - prototypeJudgementDefaults.timingWindowBeforeMs > timelinePositionMs && Number(event.centerTimestampMs) > timelinePositionMs) break;
       const eventId = String(event.eventId);
       if (!productionEventEligible(event) || judgedIds.has(eventId)) continue;
       if (!obstaclesEnabled && (event.type === "obstacle" || event.type === "squat" || event.type === "weave_left" || event.type === "weave_right")) continue;
@@ -2602,6 +2714,15 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     return "ignored";
   }
 
+  /** @param {string} eventId */
+  function addJudgedId(eventId) {
+    if (judgedIds.has(eventId)) return;
+    judgedIds.add(eventId);
+    let low = 0, high = sortedJudgedIds.length;
+    while (low < high) { const mid = (low + high) >> 1; if (sortedJudgedIds[mid] < eventId) low = mid + 1; else high = mid; }
+    sortedJudgedIds.splice(low, 0, eventId);
+  }
+
   /** @param {DataRecord} event @param {"hit" | "miss" | "ignored"} result @param {readonly string[]} diagnostics @param {AeroGameplayEvidenceSnapshot | null} evidence @param {boolean} shadow @param {number | null} evidenceTimelineMs @param {"front" | "back" | null} [hitDepthHalf] */
   function recordJudgementAt(event, result, diagnostics, evidence, shadow, evidenceTimelineMs, hitDepthHalf = null) {
     const eventVariant = variantForEvent(event);
@@ -2613,7 +2734,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (shadow) { shadowJudgements.push(judgement); shadowJudgementsDirty = true; }
     else {
       judgements.push(judgement); judgementsDirty = true;
-      judgedIds.add(String(event.eventId)); judgedEventIdsDirty = true;
+      addJudgedId(String(event.eventId)); judgedEventIdsDirty = true;
       pendingFlowNearIds.delete(String(event.eventId));
       rejectedFlowDirectionIds.delete(String(event.eventId));
       if (hitDepthHalf !== null) hitDepthHalfByEventId.set(String(event.eventId), hitDepthHalf);
@@ -2723,7 +2844,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     if (scorePartitionsDirty) { snapshotScorePartitions = Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))); scorePartitionsDirty = false; }
     if (chartSwapsDirty) { snapshotChartSwaps = Object.freeze([...chartSwaps]); chartSwapsDirty = false; }
     if (activeEventIdsDirty) { snapshotActiveEventIds = Object.freeze([...activeIds].sort(compareCodePoints)); activeEventIdsDirty = false; }
-    if (judgedEventIdsDirty) { snapshotJudgedEventIds = Object.freeze([...judgedIds].sort(compareCodePoints)); judgedEventIdsDirty = false; }
+    if (judgedEventIdsDirty) { snapshotJudgedEventIds = Object.freeze(sortedJudgedIds.slice()); judgedEventIdsDirty = false; }
     return Object.freeze({
       schema: "aerobeat/gameplay_coordinator_snapshot", version: 2, serviceId: "aero.gameplay.session", generation,
       session: Object.freeze({ schema: "aerobeat/gameplay_session_snapshot", version: 2, sessionId, state, purpose: sessionPurpose, timestampMs, timelinePositionMs, packageId, chartId: variant?.chartId ?? null, calibrationId: sessionPurpose === "visual_test" ? null : calibrationId, rulesetId: variant?.rulesetId ?? null, recipeId: variant?.recipeId ?? null, ranked: sessionPurpose === "play" && variant?.ranked === true, pauseReason }),
@@ -2771,7 +2892,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     liveSwapScoreVariant = null; chartSwaps.length = 0; chartSwapsDirty = true;
     authoredEquipmentIdentities.clear();
     if (authoredModePlan) for (const mode of ["flow", "boxing"]) authoredEquipmentIdentities.set(mode, String(/** @type {DataRecord} */ (authoredModePlan.equipmentConfigIdentities[mode]).value));
-    judgedIds.clear(); judgedEventIdsDirty = true; pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); activeEventIdsDirty = true; judgements.length = 0; judgementsDirty = true; shadowJudgements.length = 0; shadowJudgementsDirty = true; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); scorePartitionsDirty = true; obstacleStates.clear(); obstacleOutcomes.length = 0; obstacleOutcomesDirty = true; obstacleOutcomesUnsorted = false; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; hazardOutcomesCacheDirty = true; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null;
+    judgedIds.clear(); sortedJudgedIds.length = 0; obstacleOutcomeIds.clear(); bombOutcomeIds.clear(); colliderCursors = new WeakMap(); obstacleLists = new WeakMap(); judgedEventIdsDirty = true; pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); activeEventIdsDirty = true; judgements.length = 0; judgementsDirty = true; shadowJudgements.length = 0; shadowJudgementsDirty = true; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); scorePartitionsDirty = true; obstacleStates.clear(); obstacleOutcomes.length = 0; obstacleOutcomesDirty = true; obstacleOutcomesUnsorted = false; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; hazardOutcomesCacheDirty = true; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null;
     if (authoredModePlan) selectAuthoredSegment(authoredCursorAt(0));
     else synchronizeKneeHandSequences(true);
   }
