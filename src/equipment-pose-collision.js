@@ -580,7 +580,10 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
         const index = segmentBefore(history, t);
         if (index < history.length - 1 && t > history[index].t) {
           segment = history[index]; const known = memo.get(segment);
-          if (known && known.next === history[index + 1] && known.previous === (history[index - 1] ?? null)) continue;
+          if (known) {
+            const next = history[index + 1]; const previous = history[index - 1] ?? null;
+            if (known.nextT === next.t && known.nextPose === next.pose && known.prevT === (previous?.t ?? null) && known.prevPose === (previous?.pose ?? null)) continue;
+          }
           (segmentIndex ??= new Map()).set(segment, index);
         }
       }
@@ -591,7 +594,11 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
       return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
     }
   } finally { releaseSampleTimes(times); }
-  if (memo && segmentIndex) for (const [segment, index] of segmentIndex) if (index < history.length - 2 && !touched?.has(segment)) memo.set(segment, Object.freeze({ next: history[index + 1], previous: history[index - 1] ?? null }));
+  if (memo && segmentIndex) for (const [segment, index] of segmentIndex) if (index < history.length - 2 && !touched?.has(segment)) {
+    // Values only: storing the previous entry object would chain every trimmed entry alive (see resolvedPoseCache).
+    const next = history[index + 1]; const previous = history[index - 1] ?? null;
+    memo.set(segment, Object.freeze({ nextT: next.t, nextPose: next.pose, prevT: previous?.t ?? null, prevPose: previous?.pose ?? null }));
+  }
   return null;
 }
 /** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
@@ -648,14 +655,17 @@ export function resolvePoseAt(history, t, reprojectEquipmentPose) {
   const from = history[index]; const previous = history[index - 1] ?? null; const to = history[index + 1] ?? null;
   if (!Object.isFrozen(from) || t <= history[0].t || to === null) return resolvePoseAtUncached(history, t, undefined);
   let byTime = resolvedPoseCache.get(from);
-  if (!byTime || byTime.to !== to || byTime.previous !== previous) { byTime = { to, previous, poses: new Map() }; resolvedPoseCache.set(from, byTime); }
+  // Neighbours are compared and stored by value, never as entry objects: a cached reference to an
+  // older entry would chain entry to entry through this WeakMap and keep trimmed history alive.
+  const prevT = previous?.t ?? null; const prevPose = previous?.pose ?? null;
+  if (!byTime || byTime.toT !== to.t || byTime.toPose !== to.pose || byTime.prevT !== prevT || byTime.prevPose !== prevPose) { byTime = { toT: to.t, toPose: to.pose, prevT, prevPose, poses: new Map() }; resolvedPoseCache.set(from, byTime); }
   const cached = byTime.poses.get(t);
   if (cached !== undefined) return cached;
   const resolved = resolvePoseAtUncached(history, t, undefined);
   byTime.poses.set(t, resolved);
   return resolved;
 }
-/** @type {WeakMap<object, {to:object|null, previous:object|null, poses:Map<number, ResolvedPose>}>} */
+/** @type {WeakMap<object, {toT:number, toPose:ResolvedPose, prevT:number|null, prevPose:ResolvedPose|null, poses:Map<number, ResolvedPose>}>} */
 const resolvedPoseCache = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} t @param {ReprojectEquipmentPose} [reprojectEquipmentPose] @returns {ResolvedPose} */
 function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
