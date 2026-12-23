@@ -1,0 +1,74 @@
+{
+ "schema": "aerobeat/frame-work-golden",
+ "version": 1,
+ "note": "Captured from web-gameplay 7b3b78c. Do not regenerate to make a perf change pass.",
+ "results": [
+  {
+   "name": "flow-xr",
+   "ticks": 1591,
+   "state": "completed",
+   "counts": {
+    "hit:great": 97,
+    "miss:miss": 17,
+    "miss:almost": 2,
+    "bomb:contact": 6,
+    "wall:contact": 3,
+    "bomb:avoided": 5,
+    "wall:avoided": 4
+   },
+   "score": [
+    30750
+   ],
+   "sha256": "b2ddf788cccdedec0581c710695316d5f84d5376e9759bd9326f1d3998e6ef4e"
+  },
+  {
+   "name": "flow-camera-interrupted",
+   "ticks": 514,
+   "state": "completed",
+   "counts": {
+    "hit:great": 58,
+    "miss:miss": 2,
+    "bomb:avoided": 4,
+    "wall:avoided": 2,
+    "bomb:contact": 2,
+    "wall:contact": 1
+   },
+   "score": [
+    30100
+   ],
+   "sha256": "47c8a7c729a6f095118316bfd28a81a43777ab7de218c809dcd88a6d5bcb28de"
+  },
+  {
+   "name": "boxing-xr",
+   "ticks": 1591,
+   "state": "completed",
+   "counts": {
+    "hit:good": 39,
+    "hit:great": 77,
+    "miss:miss": 10,
+    "obstacle:contact": 3,
+    "obstacle:avoided": 4
+   },
+   "score": [
+    54350
+   ],
+   "sha256": "29e30c1bc6368fdaf19df63e95f99b402b877f6d285b2fa48b8b41dca45223b2"
+  },
+  {
+   "name": "boxing-camera-interrupted",
+   "ticks": 514,
+   "state": "completed",
+   "counts": {
+    "hit:good": 4,
+    "hit:great": 43,
+    "miss:miss": 22,
+    "obstacle:avoided": 2,
+    "obstacle:contact": 1
+   },
+   "score": [
+    9500
+   ],
+   "sha256": "2b85bb137ff021b0171674d5b8b87277ad29276ed8e05b64b9def4b2c4cf50e8"
+  }
+ ]
+}

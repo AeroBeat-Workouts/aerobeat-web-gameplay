@@ -118,10 +118,15 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     const low = z - halfDepth, high = z + halfDepth;
     if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
-    const planes = new Set([z, Math.max(low, Math.min(high, cylinder.start.z)), Math.max(low, Math.min(high, cylinder.end.z))]);
-    for (let step = 0; step <= 8; step += 1) planes.add(low + (high - low) * step / 8);
     const face = { x: target.x, y: target.y, halfSize: half };
-    for (const plane of planes) if (cylinderContactsNoteRectangle(cylinder, face, plane)) return true;
+    const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
+    if (cylinderContactsNoteRectangle(cylinder, face, z)) return true;
+    if (startPlane !== z && cylinderContactsNoteRectangle(cylinder, face, startPlane)) return true;
+    if (endPlane !== z && endPlane !== startPlane && cylinderContactsNoteRectangle(cylinder, face, endPlane)) return true;
+    for (let step = 0; step <= 8; step += 1) {
+      const plane = low + (high - low) * step / 8;
+      if (plane !== z && plane !== startPlane && plane !== endPlane && cylinderContactsNoteRectangle(cylinder, face, plane)) return true;
+    }
     return false;
   }
   const minX = target.x - half; const maxX = target.x + half;
@@ -132,51 +137,65 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   if (z < Math.min(cylinder.start.z, cylinder.end.z) - radius || z > Math.max(cylinder.start.z, cylinder.end.z) + radius ||
     maxX < Math.min(cylinder.start.x, cylinder.end.x) - radius || minX > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
     maxY < Math.min(cylinder.start.y, cylinder.end.y) - radius || minY > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
-  const axis = cylinder.axis;
-  // For each XY point on the target plane, compute its axial coordinate
-  // relative to the back cap. The caps bound that coordinate, while the
-  // perpendicular distance from the axis must be at most the cylinder radius.
-  const pointInside = (x, y) => {
-    const vx = x - cylinder.start.x; const vy = y - cylinder.start.y; const vz = z - cylinder.start.z;
-    const axial = vx * axis.x + vy * axis.y + vz * axis.z;
-    const radialSquared = vx * vx + vy * vy + vz * vz - axial * axial;
-    if (!(Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz) && Number.isFinite(axial) && Number.isFinite(radialSquared))) throw new TypeError("boxing_target_geometry_nonfinite");
-    return axial >= -Number.EPSILON && axial <= length + Number.EPSILON && radialSquared <= radius * radius + Number.EPSILON;
-  };
   // For a convex cylinder, intersection with a rectangle in one plane is
   // witnessed by its nearest XY point to the axis at a permitted axial range,
   // or by the target edge/corner where a cap/rim first enters the rectangle.
-  const at = (x, y) => pointInside(Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y)));
-  if (at(cylinder.start.x, cylinder.start.y) || at(cylinder.end.x, cylinder.end.y)) return true;
+  if (pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.start.x)), Math.max(minY, Math.min(maxY, cylinder.start.y))) || pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.end.x)), Math.max(minY, Math.min(maxY, cylinder.end.y)))) return true;
   // With a tilted axis, the plane's closest point on the axis is a separate
   // interior witness: both projected endpoints can lie beyond opposite edges.
   if (dz !== 0) {
     const crossing = (z - cylinder.start.z) / dz;
-    if (crossing >= 0 && crossing <= 1 && at(cylinder.start.x + dx * crossing, cylinder.start.y + dy * crossing)) return true;
+    if (crossing >= 0 && crossing <= 1 && pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.start.x + dx * crossing)), Math.max(minY, Math.min(maxY, cylinder.start.y + dy * crossing)))) return true;
   }
-  if (pointInside(minX, minY) || pointInside(minX, maxY) || pointInside(maxX, minY) || pointInside(maxX, maxY)) return true;
-  const intersectEdge = (fixed, low, high, vertical) => {
-    let left = low; let right = high;
-    const projection = (value) => vertical ? (fixed - cylinder.start.x) * axis.x + (value - cylinder.start.y) * axis.y + (z - cylinder.start.z) * axis.z : (value - cylinder.start.x) * axis.x + (fixed - cylinder.start.y) * axis.y + (z - cylinder.start.z) * axis.z;
-    const slope = vertical ? axis.y : axis.x;
-    if (slope !== 0) for (let capIndex = 0; capIndex < 2; capIndex += 1) {
-      const cap = capIndex === 0 ? 0 : length;
-      const crossing = low + (cap - projection(low)) / slope;
-      if (crossing >= low && crossing <= high && (vertical ? pointInside(fixed, crossing) : pointInside(crossing, fixed))) return true;
-    }
-    const radial = (value) => {
-      const x = vertical ? fixed : value; const y = vertical ? value : fixed;
-      const vx = x - cylinder.start.x; const vy = y - cylinder.start.y; const vz = z - cylinder.start.z;
-      const axial = projection(value);
-      return vx * vx + vy * vy + vz * vz - axial * axial;
-    };
+  if (pointInCylinder(cylinder, length, z, minX, minY) || pointInCylinder(cylinder, length, z, minX, maxY) || pointInCylinder(cylinder, length, z, maxX, minY) || pointInCylinder(cylinder, length, z, maxX, maxY)) return true;
+  return cylinderCrossesEdge(cylinder, length, z, minX, minY, maxY, true) || cylinderCrossesEdge(cylinder, length, z, maxX, minY, maxY, true) || cylinderCrossesEdge(cylinder, length, z, minY, minX, maxX, false) || cylinderCrossesEdge(cylinder, length, z, maxY, minX, maxX, false);
+}
+
+/** Exact solid test of one XY point at song Z: the point relative to the back cap has its axial
+ * coordinate bounded by the caps and its perpendicular distance within the radius.
+ * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} cylinder @param {number} length @param {number} z @param {number} x @param {number} y */
+function pointInCylinder(cylinder, length, z, x, y) {
+  const start = cylinder.start, axis = cylinder.axis, radius = cylinder.radius;
+  const vx = x - start.x; const vy = y - start.y; const vz = z - start.z;
+  const axial = vx * axis.x + vy * axis.y + vz * axis.z;
+  const radialSquared = vx * vx + vy * vy + vz * vz - axial * axial;
+  if (!(Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz) && Number.isFinite(axial) && Number.isFinite(radialSquared))) throw new TypeError("boxing_target_geometry_nonfinite");
+  return axial >= -Number.EPSILON && axial <= length + Number.EPSILON && radialSquared <= radius * radius + Number.EPSILON;
+}
+
+/** One rectangle edge (x = fixed when vertical, else y = fixed) against the cylinder: cap crossings,
+ * then a ternary search for the closest point to the axis.
+ * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} cylinder @param {number} length @param {number} z
+ * @param {number} fixed @param {number} low @param {number} high @param {boolean} vertical */
+function cylinderCrossesEdge(cylinder, length, z, fixed, low, high, vertical) {
+  const start = cylinder.start, axis = cylinder.axis;
+  const slope = vertical ? axis.y : axis.x;
+  if (slope !== 0) for (let capIndex = 0; capIndex < 2; capIndex += 1) {
+    const cap = capIndex === 0 ? 0 : length;
+    const projected = vertical ? (fixed - start.x) * axis.x + (low - start.y) * axis.y + (z - start.z) * axis.z : (low - start.x) * axis.x + (fixed - start.y) * axis.y + (z - start.z) * axis.z;
+    const crossing = low + (cap - projected) / slope;
+    if (crossing >= low && crossing <= high && (vertical ? pointInCylinder(cylinder, length, z, fixed, crossing) : pointInCylinder(cylinder, length, z, crossing, fixed))) return true;
+  }
+  const startX = start.x, startY = start.y, ax = axis.x, ay = axis.y, az = axis.z, vz = z - start.z;
+  let left = +low; let right = +high;
+  if (vertical) {
+    const vx = fixed - startX;
     for (let iteration = 0; iteration < 80; iteration += 1) {
       const a = left + (right - left) / 3; const b = right - (right - left) / 3;
-      if (radial(a) <= radial(b)) right = b; else left = a;
+      const avy = a - startY, bvy = b - startY;
+      const aAxial = vx * ax + avy * ay + vz * az, bAxial = vx * ax + bvy * ay + vz * az;
+      if (vx * vx + avy * avy + vz * vz - aAxial * aAxial <= vx * vx + bvy * bvy + vz * vz - bAxial * bAxial) right = b; else left = a;
     }
-    return vertical ? pointInside(fixed, (left + right) / 2) : pointInside((left + right) / 2, fixed);
-  };
-  return intersectEdge(minX, minY, maxY, true) || intersectEdge(maxX, minY, maxY, true) || intersectEdge(minY, minX, maxX, false) || intersectEdge(maxY, minX, maxX, false);
+  } else {
+    const vy = fixed - startY;
+    for (let iteration = 0; iteration < 80; iteration += 1) {
+      const a = left + (right - left) / 3; const b = right - (right - left) / 3;
+      const avx = a - startX, bvx = b - startX;
+      const aAxial = avx * ax + vy * ay + vz * az, bAxial = bvx * ax + vy * ay + vz * az;
+      if (avx * avx + vy * vy + vz * vz - aAxial * aAxial <= bvx * bvx + vy * vy + vz * vz - bAxial * bAxial) right = b; else left = a;
+    }
+  }
+  return vertical ? pointInCylinder(cylinder, length, z, fixed, (left + right) / 2) : pointInCylinder(cylinder, length, z, (left + right) / 2, fixed);
 }
 
 /**
@@ -693,9 +712,10 @@ function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
  * arithmetic and measured endpoint/clamp identity. History must be nonempty.
  * @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history
  * @param {number} t
+ * @param {{sx:number,sy:number}} [into] Receives an interpolated x/y instead of a new object, for readers that copy it at once.
  * @returns {Readonly<{x:number,y:number,z:number}>}
  */
-export function resolvePoseAnchorAt(history, t) {
+export function resolvePoseAnchorAt(history, t, into) {
   if (t <= history[0].t) return history[0].pose.anchor;
   for (let index = firstSegmentAtOrAfter(history, t); index < history.length - 1; index += 1) {
     const from = history[index]; const to = history[index + 1];
@@ -703,7 +723,9 @@ export function resolvePoseAnchorAt(history, t) {
       if (t === to.t || to.t <= from.t) return to.pose.anchor;
       const duration = to.t - from.t;
       const p = (t - from.t) / duration;
-      return Object.freeze(interpolatePoseAnchor(from, to, history[index - 1], p, duration).anchor);
+      if (into === undefined) return Object.freeze(interpolateAnchorOnly(from, to, history[index - 1], p, duration));
+      interpolateAnchorInto(into, from, to, history[index - 1], p, duration);
+      return /** @type {never} */ (undefined);
     }
   }
   return history[history.length - 1].pose.anchor;
@@ -719,21 +741,57 @@ export function resolvePoseAnchorAt(history, t) {
  * @param {number} duration
  */
 function interpolatePoseAnchor(from, to, previous, p, duration) {
-  const anchor = { x: 0, y: 0, z: 0 }; const tangent = { x: 0, y: 0, z: 0 };
-  for (const axis of /** @type {const} */ (["x", "y", "z"])) {
-    const delta = to.pose.anchor[axis] - from.pose.anchor[axis];
-    const secant = delta / duration;
-    const prior = previous && previous.t < from.t ? (from.pose.anchor[axis] - previous.pose.anchor[axis]) / (from.t - previous.t) : secant;
-    // Previous/current secants estimate the starting velocity; the ending
-    // velocity is the current secant. Sign-preserving slopes capped at 3x,
-    // with end slope 1x, keep coordinates between measured endpoints.
-    // Equal endpoints stay fixed; two-point histories are exactly linear.
-    const startSlope = secant === 0 ? 0 : Math.max(0, Math.min(3, (prior / secant + 1) / 2));
-    const m0 = delta * startSlope; const m1 = delta;
-    anchor[axis] = (2*p*p*p - 3*p*p + 1) * from.pose.anchor[axis] + (p*p*p - 2*p*p + p) * m0 + (-2*p*p*p + 3*p*p) * to.pose.anchor[axis] + (p*p*p - p*p) * m1;
-    tangent[axis] = ((6*p*p - 6*p) * from.pose.anchor[axis] + (3*p*p - 4*p + 1) * m0 + (-6*p*p + 6*p) * to.pose.anchor[axis] + (3*p*p - 2*p) * m1) / duration;
-  }
-  return { anchor, tangent };
+  const a = from.pose.anchor, b = to.pose.anchor, before = previous && previous.t < from.t ? previous : undefined;
+  const lead = before === undefined ? 0 : from.t - before.t;
+  const q = before === undefined ? undefined : before.pose.anchor;
+  const mx = startTangent(a.x, b.x, q?.x, lead, duration), my = startTangent(a.y, b.y, q?.y, lead, duration), mz = startTangent(a.z, b.z, q?.z, lead, duration);
+  return {
+    anchor: { x: hermite(a.x, b.x, mx, p), y: hermite(a.y, b.y, my, p), z: hermite(a.z, b.z, mz, p) },
+    tangent: { x: hermiteVelocity(a.x, b.x, mx, p, duration), y: hermiteVelocity(a.y, b.y, my, p, duration), z: hermiteVelocity(a.z, b.z, mz, p, duration) }
+  };
+}
+/** The anchor of interpolatePoseAnchor alone, for readers that never use the tangent.
+ * @param {Readonly<{t:number,pose:ResolvedPose}>} from @param {Readonly<{t:number,pose:ResolvedPose}>} to @param {Readonly<{t:number,pose:ResolvedPose}> | undefined} previous @param {number} p @param {number} duration */
+function interpolateAnchorOnly(from, to, previous, p, duration) {
+  const a = from.pose.anchor, b = to.pose.anchor, before = previous && previous.t < from.t ? previous : undefined;
+  const lead = before === undefined ? 0 : from.t - before.t;
+  const q = before === undefined ? undefined : before.pose.anchor;
+  return {
+    x: hermite(a.x, b.x, startTangent(a.x, b.x, q?.x, lead, duration), p),
+    y: hermite(a.y, b.y, startTangent(a.y, b.y, q?.y, lead, duration), p),
+    z: hermite(a.z, b.z, startTangent(a.z, b.z, q?.z, lead, duration), p)
+  };
+}
+/** interpolateAnchorOnly's x/y written into a caller record.
+ * @param {Readonly<{t:number,pose:ResolvedPose}>} from @param {Readonly<{t:number,pose:ResolvedPose}>} to @param {Readonly<{t:number,pose:ResolvedPose}> | undefined} previous @param {number} p @param {number} duration */
+function interpolateAnchorInto(into, from, to, previous, p, duration) {
+  const a = from.pose.anchor, b = to.pose.anchor, before = previous && previous.t < from.t ? previous : undefined;
+  const lead = before === undefined ? 0 : from.t - before.t;
+  const q = before === undefined ? undefined : before.pose.anchor;
+  into.sx = hermite(a.x, b.x, startTangent(a.x, b.x, q?.x, lead, duration), p);
+  into.sy = hermite(a.y, b.y, startTangent(a.y, b.y, q?.y, lead, duration), p);
+}
+/** @param {number} from @param {number} to @param {number | undefined} previous @param {number} lead @param {number} duration */
+function startTangent(from, to, previous, lead, duration) {
+  const delta = to - from;
+  const secant = delta / duration;
+  const prior = previous !== undefined ? (from - previous) / lead : secant;
+  // Previous/current secants estimate the starting velocity; the ending
+  // velocity is the current secant. Sign-preserving slopes capped at 3x,
+  // with end slope 1x, keep coordinates between measured endpoints.
+  // Equal endpoints stay fixed; two-point histories are exactly linear.
+  const startSlope = secant === 0 ? 0 : Math.max(0, Math.min(3, (prior / secant + 1) / 2));
+  return delta * startSlope;
+}
+/** @param {number} from @param {number} to @param {number} m0 @param {number} p */
+function hermite(from, to, m0, p) {
+  const m1 = to - from;
+  return (2*p*p*p - 3*p*p + 1) * from + (p*p*p - 2*p*p + p) * m0 + (-2*p*p*p + 3*p*p) * to + (p*p*p - p*p) * m1;
+}
+/** @param {number} from @param {number} to @param {number} m0 @param {number} p @param {number} duration */
+function hermiteVelocity(from, to, m0, p, duration) {
+  const m1 = to - from;
+  return ((6*p*p - 6*p) * from + (3*p*p - 4*p + 1) * m0 + (-6*p*p + 6*p) * to + (3*p*p - 2*p) * m1) / duration;
 }
 
 /**
@@ -752,26 +810,35 @@ function overlapSampleTimes(history, start, end, center) {
   // Ascending histories visit only entries/segments that can overlap [start, end]; same times.
   const ascending = isAscendingHistory(history);
   const first = ascending ? Math.max(0, segmentBefore(history, start) - 1) : 0;
-  for (let index = first; index < history.length; index += 1) { const entry = history[index]; if (ascending && entry.t > end) break; if (entry.t >= start && entry.t <= end) times.push(entry.t); }
+  const lone = history.length === 1;
+  if (lone && history[0].t >= start && history[0].t <= end) times.push(history[0].t);
   for (let index = first; index < history.length - 1; index += 1) {
     if (ascending && history[index].t > end) break;
-    const low = Math.max(start, history[index].t); const high = Math.min(end, history[index + 1].t);
-    if (low > high || history[index + 1].t <= history[index].t) continue;
-    // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
-    // webcam (~67 ms) and pointer (~17 ms) segments keep the original 24.
-    const steps = history[index + 1].t - history[index].t < 15 ? 4 : 24;
-    for (let step = 0; step <= steps; step += 1) times.push(low + (high - low) * step / steps);
-    if (center >= low && center <= high) times.push(center);
+    const from = history[index].t, to = history[index + 1].t;
+    // Each stored time is pushed once, next to its own segment, so the list stays nearly sorted.
+    if (from >= start && from <= end) times.push(from);
+    const low = Math.max(start, from); const high = Math.min(end, to);
+    if (low <= high && to > from) {
+      // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
+      // webcam (~67 ms) and pointer (~17 ms) segments keep the original 24.
+      const steps = to - from < 15 ? 4 : 24;
+      for (let step = 0; step <= steps; step += 1) times.push(low + (high - low) * step / steps);
+      if (center >= low && center <= high) times.push(center);
+    }
   }
+  if (history.length > 1) { const newest = history[history.length - 1].t; if (newest >= start && newest <= end) times.push(newest); }
   // Ascending, distinct: what the Set-then-sort produced. A Set stores -0 as +0, hence `+ 0`.
-  times.sort(ascendingNumbers);
+  for (let index = 1; index < times.length; index += 1) {
+    const value = times[index];
+    let at = index - 1;
+    while (at >= 0 && times[at] > value) { times[at + 1] = times[at]; at -= 1; }
+    times[at + 1] = value;
+  }
   let kept = 0;
   for (let index = 0; index < times.length; index += 1) if (kept === 0 || !sameSampleTime(times[kept - 1], times[index])) times[kept++] = times[index] + 0;
   times.length = kept;
   return times;
 }
-/** @param {number} a @param {number} b */
-function ascendingNumbers(a, b) { return a - b; }
 /** Set membership equality (SameValueZero). @param {number} a @param {number} b */
 function sameSampleTime(a, b) { return a === b || (a !== a && b !== b); }
 /** Reused sample-time arrays; a caller releases its array when its loop ends (nested calls get their own). @type {number[][]} */
