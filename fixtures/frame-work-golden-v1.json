@@ -1,15 +1,15 @@
 {
  "schema": "aerobeat/frame-work-golden",
  "version": 1,
- "note": "Captured from web-gameplay 7b3b78c. Do not regenerate to make a perf change pass.",
+ "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth scoring change (aerobeat-web-assembly-zguc4). Do not regenerate to make a perf change pass.",
  "results": [
   {
    "name": "flow-xr",
    "ticks": 1591,
    "state": "completed",
    "counts": {
-    "hit:great": 97,
-    "miss:miss": 17,
+    "hit:great": 99,
+    "miss:miss": 15,
     "miss:almost": 2,
     "bomb:contact": 6,
     "wall:contact": 3,
@@ -17,9 +17,9 @@
     "wall:avoided": 4
    },
    "score": [
-    30750
+    33850
    ],
-   "sha256": "b2ddf788cccdedec0581c710695316d5f84d5376e9759bd9326f1d3998e6ef4e"
+   "sha256": "bd708d6e09c9f265bbf5edfc0448cb31d61eae7e981dc313f62293e5e87cca76"
   },
   {
    "name": "flow-camera-interrupted",

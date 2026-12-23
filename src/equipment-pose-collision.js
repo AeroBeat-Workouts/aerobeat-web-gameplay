@@ -374,6 +374,11 @@ function flowContactFreeSegments(event, fields) {
 }
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
+/**
+ * VR Flow notes have depth, like VR Boxing targets (aerobeat-web-assembly-zguc4): a wide swing at
+ * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
+ */
+export const xrFlowNoteHalfDepthWu = 0.35;
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number | null} [xr3dOffsetMs] VR: sample time minus note center. */
 function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs = null) {
   const parts = cachedSaberParts(pose, volume);
@@ -381,7 +386,7 @@ function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs 
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (xr3dOffsetMs !== null) {
-    const target = { x: box.centerX, y: box.centerY }, z = xr3dOffsetMs * 0.006;
+    const target = { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu }, z = xr3dOffsetMs * 0.006;
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
