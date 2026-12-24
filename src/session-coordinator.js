@@ -2034,7 +2034,7 @@ xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         return matchesAuthoredDirection(direction, samples.first, samples.second, Number(eventSettings.directionToleranceDegrees));
       };
       const requiresDirection = eventSettings.enforceAuthoredDirection === true && event.direction !== undefined;
-      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)), sessionInputKind === "xr");
+      const swept = sweptSaberContactsFlowTarget(event, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), requiresDirection ? qualifiesDirection : undefined, () => rejectedFlowDirectionIds.add(String(event.eventId)), sessionInputKind === "xr" ? true : "webcam");
       if (swept === null) continue;
       // A qualified near is only a private candidate: real capsule contact
       // anywhere in the eligible window still takes precedence.
