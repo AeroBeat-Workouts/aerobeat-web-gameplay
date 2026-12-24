@@ -365,3 +365,18 @@ console.log("Resolved equipment pose collision validation passed.");
   assert.ok(cam(swingAt(2.25)), "webcam Flow keeps the uniform grid (top row at Y 2)");
   console.log("ok 5ovqk VR Flow Beat Saber rows and ±60°");
 }
+
+// Webcam Flow on the shared collider system (Derrick, Dec 24): the note box's depth is its timing
+// window, so a blade on the hit plane meets it from the window start until the late allowance and
+// never outside it; a blade one cell over still misses.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 };
+  const volume = { scale: 1, depthForward: 1, depthBackward: 0 };
+  const at = (t, x) => Object.freeze([Object.freeze({ t, pose: pose("left_wrist", "flow", { x, y: 1, z: 0 }) })]);
+  const hit = (t, x = 1, late = null) => { const r = sweptSaberContactsFlowTarget(note, at(t, x), 180, volume, late, undefined, undefined, undefined, "webcam"); return r !== null && "firstContactMs" in r; };
+  assert.ok(hit(821) && hit(1179), "webcam: inside ±180 ms hits");
+  assert.ok(!hit(815), "webcam: before the window misses");
+  assert.ok(hit(1900, 1, 2000), "webcam: Play's late allowance still hits");
+  assert.ok(!hit(1000, 3.2), "webcam: a blade a cell away misses");
+  console.log("ok webcam Flow timing-depth note box");
+}

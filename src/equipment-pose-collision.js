@@ -379,7 +379,19 @@ const flowBoundsCache = new Map();
  * nearer his body than the note plane; the reach toward the athlete covers that.
  */
 export const xrFlowNoteHitBox = Object.freeze({ halfX: 0.4 / 0.6, halfY: 0.25 / 0.6, halfDepth: 0.5 / 0.6, towardAthlete: 0.25 / 0.6 });
-/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
+/**
+ * Webcam Flow note hit box, in cells. Webcam has no real depth (the blade lies on the hit plane), so
+ * the note's depth is its timing window: notes move 0.006 cells/ms, and the box reaches the blade
+ * from the window start (180 ms early by default) until the note's late allowance (Play keeps a
+ * visible note hittable up to 1 s late). It keeps the 1 x 1 cell face (Derrick, Dec 24: one collider
+ * system for VR and webcam).
+ * @param {number} timingWindowMs @param {number} lateMs How long after the beat the note stays hittable.
+ */
+export function webcamFlowNoteHitBox(timingWindowMs, lateMs = timingWindowMs) {
+  const early = timingWindowMs * 0.006, late = lateMs * 0.006;
+  return Object.freeze({ halfX: 0.5, halfY: 0.5, halfDepth: (early + late) / 2, towardAthlete: (early - late) / 2 });
+}
+/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number,towardAthlete:number}> | null} target The note box with depth (VR, and webcam's timing-depth box); null for the flat test. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
 function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offsetMs) {
   const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
@@ -387,7 +399,8 @@ function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offse
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (target !== null) {
     // Judge z grows toward the athlete (z = (hitPlane - forward) / cell), so the box centre moves +z.
-    const z = offsetMs * 0.006 + xrFlowNoteHitBox.towardAthlete;
+    const z = offsetMs * 0.006 + target.towardAthlete;
+    if (target.webcam) return parts.some((part) => bladeContactsDepthBox(part, target, z));
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
@@ -395,6 +408,23 @@ function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offse
   let bounds = flowBoundsCache.get(boundsKey);
   if (!bounds) { if (flowBoundsCache.size > 256) flowBoundsCache.clear(); bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs); flowBoundsCache.set(boundsKey, bounds); }
   return parts.some((capsule) => segmentContactsRectangle(capsule.start, capsule.end, bounds, capsule.radius));
+}
+
+/**
+ * Exact webcam test: clip the blade axis to the note box's depth range (widened by the blade radius),
+ * then test what is left against the note face in XY. Webcam blades lie almost flat, so the slab
+ * sampling used for VR would miss a slightly tilted blade between its planes.
+ * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} part
+ * @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number}>} target @param {number} z Box centre depth.
+ */
+function bladeContactsDepthBox(part, target, z) {
+  const low = z - target.halfDepth - part.radius, high = z + target.halfDepth + part.radius;
+  const dz = part.end.z - part.start.z;
+  let from = 0, to = 1;
+  if (Math.abs(dz) < 1e-12) { if (part.start.z < low || part.start.z > high) return false; }
+  else { const a = (low - part.start.z) / dz, b = (high - part.start.z) / dz; from = Math.max(0, Math.min(a, b)); to = Math.min(1, Math.max(a, b)); if (from > to) return false; }
+  const at = (u) => ({ x: part.start.x + (part.end.x - part.start.x) * u, y: part.start.y + (part.end.y - part.start.y) * u });
+  return segmentContactsRectangle(at(from), at(to), { minX: target.x - target.halfX, maxX: target.x + target.halfX, minY: target.y - target.halfY, maxY: target.y + target.halfY }, part.radius);
 }
 
 /**
@@ -417,14 +447,14 @@ function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offse
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
  * @param {(contactMs:number) => boolean} [qualifiesHit] Optional pure time predicate for direction. Initially called only at real contacts; after the first rejected contact, called BEFORE geometry at later samples, including noncontacts. False then skips pose reconstruction/projection. Rejected real contacts still suppress near fallback. Omitted preserves geometry-only selection.
  * @param {(contactMs:number) => void} [onRejectedContact] Observation only: called for a real geometric contact rejected by qualifiesHit, never for qualifier-only prechecks.
- * @param {boolean} [solid3d] VR rules: test the real 3D blade against the note at its moving Z.
+ * @param {boolean | "webcam"} [solid3d] true: VR rules, the real 3D blade against the Beat Saber note box at its moving Z. "webcam": the webcam note box whose depth is its timing window (webcamFlowNoteHitBox). false: the legacy flat test.
  */
 export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, qualifiesHit, onRejectedContact, solid3d = false) {
   if (history.length === 0) return null;
   const center = Number(event.centerTimestampMs);
   // A history outside both the hit window and the near sub-window yields no sample time (exact early exit).
   if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs)) return null;
-  const box = flowNoteCellBox(event, solid3d ? xrFlowRowY : undefined);
+  const box = flowNoteCellBox(event, solid3d === true ? xrFlowRowY : undefined);
   const windowStart = center - timingWindowMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
@@ -438,7 +468,8 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // Samples of remembered contact-free segments are never generated: they can neither contact
   // nor need the direction predicate.
   const times = overlapSampleTimes(history, windowStart, windowEnd, center, ascendingMemo ? memo : null);
-  const target = solid3d ? { x: box.centerX, y: box.centerY, halfX: xrFlowNoteHitBox.halfX, halfY: xrFlowNoteHitBox.halfY, halfDepth: xrFlowNoteHitBox.halfDepth } : null;
+  const noteBox = solid3d === "webcam" ? webcamFlowNoteHitBox(timingWindowMs, windowEnd - center) : solid3d ? xrFlowNoteHitBox : null;
+  const target = noteBox ? { x: box.centerX, y: box.centerY, halfX: noteBox.halfX, halfY: noteBox.halfY, halfDepth: noteBox.halfDepth, towardAthlete: noteBox.towardAthlete, webcam: solid3d === "webcam" } : null;
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
       const t = times[sample];
@@ -480,7 +511,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       const parts = cachedSaberParts(pose, volume);
       // VR (Derrick, 5ovqk): an Almost is "same cell but collider miss" - the blade passes through
       // the note's own cell (in the grid plane) without touching its hit box. Webcam keeps the margin.
-      if (volume.scale !== 0 && parts.some((capsule) => solid3d ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
+      if (volume.scale !== 0 && parts.some((capsule) => solid3d === true ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
     }
   } finally { releaseSampleTimes(nearTimes); }
   if (firstNearMs !== null) return Object.freeze({ nearMiss: true, firstNearMs });
