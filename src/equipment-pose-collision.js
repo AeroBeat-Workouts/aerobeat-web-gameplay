@@ -472,19 +472,76 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const nearEnd = center + quarterWindow;
   const nearMargin = 0.25;
   let firstNearMs = null;
-  const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
-  try {
-    for (let sample = 0; sample < nearTimes.length; sample += 1) {
-      const t = nearTimes[sample];
-      const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-      const parts = cachedSaberParts(pose, volume);
-      // VR (Derrick, 5ovqk): an Almost is "same cell but collider miss" - the blade passes through
-      // the note's own cell (in the grid plane) without touching its hit box. Webcam keeps the margin.
-      if (volume.scale !== 0 && parts.some((capsule) => solid3d ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
-    }
-  } finally { releaseSampleTimes(nearTimes); }
+  // An ascending history wholly outside the sub-window yields no sample time (exact early exit).
+  if (isAscendingHistory(history) && (history[history.length - 1].t < nearStart || history[0].t > nearEnd)) return null;
+  // Without a reprojector (VR) the scan is pure in the note, volume and the history entries
+  // around the sub-window: reuse the last answer while those are unchanged.
+  const settled = !reprojectEquipmentPose && Object.isFrozen(event) && Object.isFrozen(history) && isAscendingHistory(history) ? settledNearRun(history, nearStart, nearEnd) : null;
+  const known = settled === null ? undefined : nearScanCache.get(event);
+  if (settled !== null && known !== undefined && sameNearInputs(known, history, settled, nearStart, nearEnd, volume, solid3d)) firstNearMs = known.firstNearMs;
+  else {
+    const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
+    try {
+      for (let sample = 0; sample < nearTimes.length; sample += 1) {
+        const t = nearTimes[sample];
+        const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
+        const parts = cachedSaberParts(pose, volume);
+        // VR (Derrick, 5ovqk): an Almost is "same cell but collider miss" - the blade passes through
+        // the note's own cell (in the grid plane) without touching its hit box. Webcam keeps the margin.
+        if (volume.scale !== 0 && parts.some((capsule) => solid3d ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
+      }
+    } finally { releaseSampleTimes(nearTimes); }
+    if (settled !== null) rememberNearScan(event, history, settled, nearStart, nearEnd, volume, solid3d, firstNearMs);
+  }
   if (firstNearMs !== null) return Object.freeze({ nearMiss: true, firstNearMs });
   return null;
+}
+
+/** Last settled near-miss scan per note: its inputs (values only, so trimmed history entries are not
+ * retained) and answer. @type {WeakMap<object, NearScan>} */
+const nearScanCache = new WeakMap();
+/** A judged note is never swept again: release its cached scan poses. @param {object} event */
+export function forgetNearScan(event) { nearScanCache.delete(event); }
+/** @typedef {{start:number,end:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:boolean,times:number[],poses:ResolvedPose[],firstNearMs:number|null}} NearScan */
+
+/**
+ * The entries [from, to] that fix every sample of the near sub-window, once that window is settled:
+ * `from` is one before the last entry earlier than `start` (the earliest predecessor any sample's
+ * spline reads) and `to` is the first entry later than `end`. Null while either does not exist yet
+ * (the window still touches the oldest or newest end of the history).
+ * @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} start @param {number} end
+ * @returns {{from:number,to:number} | null}
+ */
+function settledNearRun(history, start, end) {
+  const last = history.length - 1;
+  if (last < 1 || !(history[last].t > end) || !(history[0].t < start)) return null;
+  const from = segmentBefore(history, start) - 1;
+  if (from < 0) return null;
+  let to = from + 1;
+  while (history[to].t <= end) to += 1;
+  return { from, to };
+}
+
+/** @param {NearScan} known @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {{from:number,to:number}} run @param {number} start @param {number} end @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {boolean} solid3d */
+function sameNearInputs(known, history, run, start, end, volume, solid3d) {
+  if (known.start !== start || known.end !== end || known.solid3d !== solid3d || known.scale !== volume.scale || known.depthForward !== volume.depthForward || known.depthBackward !== volume.depthBackward || known.facing !== volume.depthBackwardAthleteFacing || known.hasFacing !== Object.hasOwn(volume, "depthBackwardAthleteFacing")) return false;
+  if (known.times.length !== run.to - run.from + 1) return false;
+  for (let index = 0; index < known.times.length; index += 1) {
+    const entry = history[run.from + index];
+    if (entry.t !== known.times[index] || entry.pose !== known.poses[index]) return false;
+  }
+  return true;
+}
+
+/** @param {object} event @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {{from:number,to:number}} run @param {number} start @param {number} end @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {boolean} solid3d @param {number | null} firstNearMs */
+function rememberNearScan(event, history, run, start, end, volume, solid3d, firstNearMs) {
+  const times = [], poses = [];
+  for (let index = run.from; index <= run.to; index += 1) {
+    // Only immutable poses can be compared by identity.
+    if (!Object.isFrozen(history[index].pose)) return;
+    times.push(history[index].t); poses.push(history[index].pose);
+  }
+  nearScanCache.set(event, { start, end, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, times, poses, firstNearMs });
 }
 
 /**
