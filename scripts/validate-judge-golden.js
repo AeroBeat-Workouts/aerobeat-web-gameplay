@@ -248,7 +248,7 @@ const results = scenarios.map((scenario) => run(/** @type {never} */ (scenario))
 const poses = poseProbe();
 const elapsedMs = Math.round(performance.now() - started);
 if (process.argv.includes("--write")) {
-  writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/judge-golden", version: 1, note: "Captured from the unmodified judge (web-gameplay 2746016 + web-contracts 9b3a5a1), then the intended VR Flow note-depth (zguc4) , Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) scoring changes. Do not regenerate to make a perf change pass.", results, poses })}\n`);
+  writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/judge-golden", version: 1, note: "Captured from the unmodified judge (web-gameplay 2746016 + web-contracts 9b3a5a1), then the intended VR Flow note-depth (zguc4) , Beat Saber note box, VR Beat Saber row heights, the ±60° direction allowance and the 250 ms VR Flow early window (5ovqk) scoring changes. Do not regenerate to make a perf change pass.", results, poses })}\n`);
   for (const r of results) console.log(r.name, r.frames, "frames", r.events, "events", JSON.stringify(r.counts));
   console.log(`pose probe: ${poses.length} rows`);
   console.log(`wrote ${GOLDEN.pathname} (${elapsedMs} ms)`);

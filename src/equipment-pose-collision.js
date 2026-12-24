@@ -378,6 +378,8 @@ const flowBoundsCache = new Map();
  * (aerobeat-web-assembly-5ovqk; zguc4 first gave the note depth). Derrick cuts a median 0.34 m
  * nearer his body than the note plane; the reach toward the athlete covers that.
  */
+/** VR Flow notes can be cut this early (ms before centre) when the timing window is shorter: Derrick cuts a median 125 ms early and missed many at 195-250 ms (5ovqk, Beat Saber lets notes be cut early). */
+export const xrFlowEarlyWindowMs = 250;
 export const xrFlowNoteHitBox = Object.freeze({ halfX: 0.4 / 0.6, halfY: 0.25 / 0.6, halfDepth: 0.5 / 0.6, towardAthlete: 0.25 / 0.6 });
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
 function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offsetMs) {
@@ -423,9 +425,10 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   if (history.length === 0) return null;
   const center = Number(event.centerTimestampMs);
   // A history outside both the hit window and the near sub-window yields no sample time (exact early exit).
-  if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs)) return null;
+  const earlyMs = solid3d ? Math.max(timingWindowMs, xrFlowEarlyWindowMs) : timingWindowMs;
+  if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs, earlyMs)) return null;
   const box = flowNoteCellBox(event, solid3d ? xrFlowRowY : undefined);
-  const windowStart = center - timingWindowMs;
+  const windowStart = center - earlyMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
   // Without a reprojector (VR) each frozen history segment is pure geometry for this note, so a
@@ -568,14 +571,15 @@ function rememberNearScan(event, history, run, start, end, volume, solid3d, firs
  * @param {number | null} [afterWindowMs]
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
  * @param {ReadonlyArray<number>} [rowY] VR row heights (xrFlowRowY), as the swept test used.
+ * @param {number} [earlyMs] How early the note could be hit (VR: xrFlowEarlyWindowMs).
  * @returns {number | null}
  */
-export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose, rowY) {
+export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose, rowY, earlyMs = timingWindowMs) {
   const t = contact?.firstContactMs;
   if (!Number.isFinite(t) || !history.length || contact?.hitDepthHalf !== (t < Number(event.centerTimestampMs) ? "front" : "back")) return null;
   const box = flowNoteCellBox(event, rowY);
   const center = Number(event.centerTimestampMs);
-  if (t < center - timingWindowMs || t > (afterWindowMs ?? center + timingWindowMs)) return null;
+  if (t < center - earlyMs || t > (afterWindowMs ?? center + timingWindowMs)) return null;
   const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);
   const capsule = resolveSaberColliderParts(resolvePoseAt(history, t, reprojectEquipmentPose), volume).find((part) => segmentContactsRectangle(part.start, part.end, bounds, part.radius));
   if (volume.scale === 0 || !capsule) return null;
@@ -946,13 +950,14 @@ function releaseSampleTimes(times) { if (freeSampleTimes.length < 8) freeSampleT
  * @param {number} center
  * @param {number} timingWindowMs
  * @param {number | null} [afterWindowMs]
+ * @param {number} [earlyMs] How early the note can be hit (VR Flow: xrFlowEarlyWindowMs); defaults to the timing window.
  */
-export function sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null) {
+export function sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null, earlyMs = timingWindowMs) {
   if (history.length === 0) return true;
   if (!isAscendingHistory(history)) return false;
   const first = history[0].t, last = history[history.length - 1].t;
   const outside = (start, end) => end < first || start > last;
-  return outside(center - timingWindowMs, afterWindowMs ?? center + timingWindowMs) && outside(center - timingWindowMs * 0.25, center + timingWindowMs * 0.25);
+  return outside(center - earlyMs, afterWindowMs ?? center + timingWindowMs) && outside(center - timingWindowMs * 0.25, center + timingWindowMs * 0.25);
 }
 
 /**

@@ -365,3 +365,19 @@ console.log("Resolved equipment pose collision validation passed.");
   assert.ok(cam(swingAt(2.25)), "webcam Flow keeps the uniform grid (top row at Y 2)");
   console.log("ok 5ovqk VR Flow Beat Saber rows and ±60°");
 }
+
+// 5ovqk: VR Flow notes can be cut up to 250 ms early (Derrick cuts a median 125 ms early and missed
+// many at 195-250 ms; Beat Saber lets notes be cut early). Late stays 180 ms; webcam keeps ±180 ms.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 };
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  // A blade held on the note's cell centre, at the depth the note box occupies at that moment.
+  const at = (t) => Object.freeze([Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.7, y: xrFlowRowY[1], z: (t - center) * 0.006 + 0.417 }, { orientation: orientation(0, 0, 90) }) })]);
+  const hit = (t, solid) => { const r = sweptSaberContactsFlowTarget(note, at(t), 180, volume, null, undefined, undefined, undefined, solid); return r !== null && "firstContactMs" in r; };
+  assert.ok(hit(760, true), "VR Flow: 240 ms early hits");
+  assert.ok(!hit(745, true), "VR Flow: 255 ms early misses");
+  assert.ok(!hit(1185, true), "VR Flow: late stays 180 ms");
+  const flat = (t) => { const r = sweptSaberContactsFlowTarget(note, Object.freeze([Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.7, y: 1, z: 0 }, { orientation: orientation(0, 0, 90) }) })]), 180, volume); return r !== null && "firstContactMs" in r; };
+  assert.ok(flat(830) && !flat(760), "webcam keeps the 180 ms early window");
+  console.log("ok 5ovqk VR Flow 250 ms early window");
+}
