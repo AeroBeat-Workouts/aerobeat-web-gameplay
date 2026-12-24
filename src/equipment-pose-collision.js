@@ -118,7 +118,7 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     const low = z - halfDepth, high = z + halfDepth;
     if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
-    const face = { x: target.x, y: target.y, halfSize: half };
+    const face = { x: target.x, y: target.y, halfSize: half, halfX: target.halfX, halfY: target.halfY };
     const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
     if (cylinderContactsNoteRectangle(cylinder, face, z)) return true;
     if (startPlane !== z && cylinderContactsNoteRectangle(cylinder, face, startPlane)) return true;
@@ -129,8 +129,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     }
     return false;
   }
-  const minX = target.x - half; const maxX = target.x + half;
-  const minY = target.y - half; const maxY = target.y + half;
+  // VR Flow notes use a wider-than-tall face (target.halfX/halfY); otherwise a square of `half`.
+  const halfX = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half;
+  const halfY = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
+  const minX = target.x - halfX; const maxX = target.x + halfX;
+  const minY = target.y - halfY; const maxY = target.y + halfY;
   if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(z) && Number.isFinite(length) && Number.isFinite(radius) && Number.isFinite(radius * radius))) throw new TypeError("boxing_target_geometry_nonfinite");
   // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
   // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
@@ -375,10 +378,12 @@ function flowContactFreeSegments(event, fields) {
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 /**
- * VR Flow notes have depth, like VR Boxing targets (aerobeat-web-assembly-zguc4): a wide swing at
- * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
+ * VR Flow note hit box, in cells (one cell = one 0.6 m lane). It matches Beat Saber's arrow-note
+ * "good cut" box, 0.8 m wide x 0.5 m tall x 1.0 m deep with its centre 0.25 m toward the player
+ * (aerobeat-web-assembly-5ovqk; zguc4 first gave the note depth). Derrick cuts a median 0.34 m
+ * nearer his body than the note plane; the reach toward the athlete covers that.
  */
-export const xrFlowNoteHalfDepthWu = 0.35;
+export const xrFlowNoteHitBox = Object.freeze({ halfX: 0.4 / 0.6, halfY: 0.25 / 0.6, halfDepth: 0.5 / 0.6, towardAthlete: 0.25 / 0.6 });
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number | null} [xr3dOffsetMs] VR: sample time minus note center. */
 function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs = null) {
   const parts = cachedSaberParts(pose, volume);
@@ -386,7 +391,8 @@ function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs 
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (xr3dOffsetMs !== null) {
-    const target = { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu }, z = xr3dOffsetMs * 0.006;
+    // Judge z grows toward the athlete (z = (hitPlane - forward) / cell), so the box centre moves +z.
+    const target = { x: box.centerX, y: box.centerY, halfX: xrFlowNoteHitBox.halfX, halfY: xrFlowNoteHitBox.halfY, halfDepth: xrFlowNoteHitBox.halfDepth }, z = xr3dOffsetMs * 0.006 + xrFlowNoteHitBox.towardAthlete;
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
