@@ -366,11 +366,6 @@ function flowContactFreeSegments(event, fields) {
   lastFlowMemo.set(event, { fields, segments });
   return segments;
 }
-/** The two newest segments are never remembered. @param {WeakMap<object, object>} memo @param {ReadonlyArray<object>} history @param {object} segment */
-function rememberContactFreeSegment(memo, history, segment) {
-  const index = history.indexOf(segment);
-  if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]);
-}
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 /**
@@ -436,8 +431,6 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // Samples of remembered contact-free segments are never generated: they can neither contact
   // nor need the direction predicate.
   const times = overlapSampleTimes(history, windowStart, windowEnd, center, ascendingMemo ? memo : null);
-  // Segments with direction-rejected samples: whether any of those samples touched the note.
-  /** @type {Map<object, boolean> | null} */ let rejectedTouched = null;
   const target = solid3d ? { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu } : null;
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
@@ -445,20 +438,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       // Once real geometry suppresses near fallback, direction alone can reject
       // later samples. A direction pass still requires the exact real geometry.
       const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
-      if (qualified === false) {
-        // Geometry cannot change this sample's outcome, but a segment that never touched the note
-        // can be remembered so later frames stop re-testing its direction.
-        if (ascendingMemo) {
-          const index = segmentBefore(history, t);
-          // Short segments only: trimming the entry before a segment changes its spline, and only a
-          // segment this short has left every live note window by then (1400 ms trim, 300 ms window,
-          // 1000 ms Play deadline).
-          if (index < history.length - 2 && t > history[index].t && history[index + 1].t - history[index].t < 100 && rejectedTouched?.get(history[index]) !== true) {
-            (rejectedTouched ??= new Map()).set(history[index], flowSweptContactAtPose(box, target, resolvePoseAt(history, t), volume, timingWindowMs, t - center));
-          }
-        }
-        continue;
-      }
+      if (qualified === false) continue;
       let segment = null;
       if (memo) { const index = ascendingMemo ? segmentBefore(history, t) : linearSegmentBefore(history, t); if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
@@ -469,8 +449,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       onRejectedContact?.(t);
     }
   } finally { releaseSampleTimes(times); }
-  if (memo && segmentTouched) for (const [segment, touched] of segmentTouched) if (!touched) rememberContactFreeSegment(memo, history, segment);
-  if (memo && rejectedTouched) for (const [segment, touched] of rejectedTouched) if (!touched && !segmentTouched?.has(segment)) rememberContactFreeSegment(memo, history, segment);
+  if (memo && segmentTouched) for (const [segment, touched] of segmentTouched) if (!touched) { const index = history.indexOf(/** @type {never} */ (segment)); if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]); }
   // Wrong-way real contact must not be reclassified as a spatial near.
   if (hadContact) return null;
   // No contact: check for a near-miss. The saber must have been within a
