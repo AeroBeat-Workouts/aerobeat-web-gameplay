@@ -118,10 +118,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     const low = z - halfDepth, high = z + halfDepth;
     if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
     // Every plane below repeats this XY reject, so test it once before building them.
-    if (target.x + half < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - half > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
-      target.y + half < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - half > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
+    const rx = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half, ry = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
+    if (target.x + rx < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - rx > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
+      target.y + ry < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - ry > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
-    const face = { x: target.x, y: target.y, halfSize: half };
+    const face = { x: target.x, y: target.y, halfSize: half, halfX: target.halfX, halfY: target.halfY };
     const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
     if (cylinderContactsNoteRectangle(cylinder, face, z)) return true;
     if (startPlane !== z && cylinderContactsNoteRectangle(cylinder, face, startPlane)) return true;
@@ -132,8 +133,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     }
     return false;
   }
-  const minX = target.x - half; const maxX = target.x + half;
-  const minY = target.y - half; const maxY = target.y + half;
+  // VR Flow notes use a wider-than-tall face (target.halfX/halfY); otherwise a square of `half`.
+  const halfX = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half;
+  const halfY = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
+  const minX = target.x - halfX; const maxX = target.x + halfX;
+  const minY = target.y - halfY; const maxY = target.y + halfY;
   if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(z) && Number.isFinite(length) && Number.isFinite(radius) && Number.isFinite(radius * radius))) throw new TypeError("boxing_target_geometry_nonfinite");
   // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
   // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
@@ -369,18 +373,21 @@ function flowContactFreeSegments(event, fields) {
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 /**
- * VR Flow notes have depth, like VR Boxing targets (aerobeat-web-assembly-zguc4): a wide swing at
- * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
+ * VR Flow note hit box, in cells (one cell = one 0.6 m lane). It matches Beat Saber's arrow-note
+ * "good cut" box, 0.8 m wide x 0.5 m tall x 1.0 m deep with its centre 0.25 m toward the player
+ * (aerobeat-web-assembly-5ovqk; zguc4 first gave the note depth). Derrick cuts a median 0.34 m
+ * nearer his body than the note plane; the reach toward the athlete covers that.
  */
-export const xrFlowNoteHalfDepthWu = 0.35;
-/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
+export const xrFlowNoteHitBox = Object.freeze({ halfX: 0.4 / 0.6, halfY: 0.25 / 0.6, halfDepth: 0.5 / 0.6, towardAthlete: 0.25 / 0.6 });
+/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
 function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offsetMs) {
   const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (target !== null) {
-    const z = offsetMs * 0.006;
+    // Judge z grows toward the athlete (z = (hitPlane - forward) / cell), so the box centre moves +z.
+    const z = offsetMs * 0.006 + xrFlowNoteHitBox.towardAthlete;
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
@@ -431,7 +438,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // Samples of remembered contact-free segments are never generated: they can neither contact
   // nor need the direction predicate.
   const times = overlapSampleTimes(history, windowStart, windowEnd, center, ascendingMemo ? memo : null);
-  const target = solid3d ? { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu } : null;
+  const target = solid3d ? { x: box.centerX, y: box.centerY, halfX: xrFlowNoteHitBox.halfX, halfY: xrFlowNoteHitBox.halfY, halfDepth: xrFlowNoteHitBox.halfDepth } : null;
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
       const t = times[sample];

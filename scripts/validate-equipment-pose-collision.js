@@ -320,8 +320,28 @@ console.log("Resolved equipment pose collision validation passed.");
   const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
   const swept = sweptSaberContactsFlowTarget(edgeNote, history, 180, volume, null, undefined, undefined, undefined, true);
   assert.ok(swept !== null && "firstContactMs" in swept, "VR Flow: a swing crossing the cell just off the note plane hits");
-  const far = history.map((entry) => Object.freeze({ t: entry.t, pose: pose("right_wrist", "flow", { ...entry.pose.anchor, z: 0.6 }) }));
-  const missed = sweptSaberContactsFlowTarget(edgeNote, Object.freeze(far), 180, volume, null, undefined, undefined, undefined, true);
-  assert.ok(missed === null || !("firstContactMs" in missed), "VR Flow: a swing well off the note plane (0.6 WU) still misses");
-  console.log("ok zguc4 VR Flow note depth");
+  const at = (z) => Object.freeze(history.map((entry) => Object.freeze({ t: entry.t, pose: pose("right_wrist", "flow", { ...entry.pose.anchor, z }) })));
+  const hits = (z) => { const r = sweptSaberContactsFlowTarget(edgeNote, at(z), 180, volume, null, undefined, undefined, undefined, true); return r !== null && "firstContactMs" in r; };
+  // 5ovqk: Beat Saber's box reaches 0.25 m (0.417 cell) toward the player and is 1 m (1.667 cells) deep.
+  assert.ok(hits(0.9), "VR Flow: a cut 0.54 m nearer the body than the note plane hits (Derrick's typical cut)");
+  assert.ok(!hits(-0.6), "VR Flow: a swing 0.36 m beyond the note plane misses");
+  assert.ok(!hits(1.4), "VR Flow: a swing 0.84 m nearer the body than the note plane misses");
+  console.log("ok zguc4/5ovqk VR Flow note depth");
+}
+
+// 5ovqk: VR Flow note face is Beat Saber's 0.8 m x 0.5 m (1.333 x 0.833 cells): wider than a cell,
+// shorter than a cell. A vertical swing 0.15 cell past the side edge hits; a horizontal swing 0.15
+// cell past the top edge misses.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 }; // cell centre (1, 1)
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  const sweep = (fn) => Object.freeze(Array.from({ length: 33 }, (_, i) => { const t = center - 176 + i * 11; return Object.freeze({ t, pose: fn(t) }); }));
+  const result = (h) => sweptSaberContactsFlowTarget(note, h, 180, volume, null, undefined, undefined, undefined, true);
+  const vertical = sweep((t) => pose("right_wrist", "flow", { x: 1.65, y: 1 - (t - center) * 0.05, z: 0 }, { orientation: orientation(0, 0, 90) }));
+  const sideHit = result(vertical);
+  assert.ok(sideHit !== null && "firstContactMs" in sideHit, "VR Flow: 0.15 cell past the side edge is inside Beat Saber's wider face");
+  const above = sweep((t) => pose("right_wrist", "flow", { x: 0.8 - (t - center) * 0.05, y: 1.65, z: 0 }));
+  const topMiss = result(above);
+  assert.ok(topMiss === null || !("firstContactMs" in topMiss), "VR Flow: 0.15 cell above the cell is outside Beat Saber's shorter face");
+  console.log("ok 5ovqk VR Flow note face");
 }

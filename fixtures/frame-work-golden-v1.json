@@ -8,8 +8,8 @@
    "ticks": 1591,
    "state": "completed",
    "counts": {
-    "hit:great": 99,
-    "miss:miss": 16,
+    "hit:great": 100,
+    "miss:miss": 15,
     "miss:almost": 1,
     "bomb:contact": 6,
     "wall:contact": 3,
@@ -17,9 +17,9 @@
     "wall:avoided": 4
    },
    "score": [
-    30350
+    30550
    ],
-   "sha256": "f9d6c71cd5ba669fef1c1e2844573e09f068bd3502a74330ff9c53d93e2c8465"
+   "sha256": "f637fdad876c824997b2c038cea3b12bbf4650711a7d14a73585fb44bc37e60f"
   },
   {
    "name": "flow-camera-interrupted",
