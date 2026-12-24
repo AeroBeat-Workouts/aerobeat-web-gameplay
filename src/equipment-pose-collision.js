@@ -117,6 +117,9 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   if (halfDepth > 0) {
     const low = z - halfDepth, high = z + halfDepth;
     if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
+    // Every plane below repeats this XY reject, so test it once before building them.
+    if (target.x + half < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - half > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
+      target.y + half < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - half > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
     const face = { x: target.x, y: target.y, halfSize: half };
     const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
@@ -328,22 +331,22 @@ export function lerpResolvedEquipmentPose(start, target, progress) {
 }
 
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs */
-/** Saber collider parts per frozen pose and volume (the swept judge re-tests the same poses). @type {WeakMap<object, Map<string, ReturnType<typeof resolveSaberColliderParts>>>} */
+/** Saber collider parts per frozen pose and volume (the swept judge re-tests the same poses), with the most recent volume. @type {WeakMap<object, {scale:unknown,depthForward:unknown,depthBackward:unknown,facing:unknown,parts:ReturnType<typeof resolveSaberColliderParts>,byVolume:Map<string, ReturnType<typeof resolveSaberColliderParts>>}>} */
 const saberPartsCache = new WeakMap();
 /** @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
 function cachedSaberParts(pose, volume) {
-  if (typeof pose !== "object" || pose === null || !Object.isFrozen(pose)) return resolveSaberColliderParts(pose, volume);
-  let byVolume = saberPartsCache.get(pose); if (!byVolume) { byVolume = new Map(); saberPartsCache.set(pose, byVolume); }
+  // Only frozen poses are stored, so a hit needs no frozen check.
+  let entry = saberPartsCache.get(/** @type {object} */ (pose));
   // Equal volume fields always build the same key string, so the last entry is reused without one.
-  const last = lastSaberParts.get(byVolume);
-  if (last && last.scale === volume.scale && last.depthForward === volume.depthForward && last.depthBackward === volume.depthBackward && last.facing === volume.depthBackwardAthleteFacing) return last.parts;
+  if (entry && entry.scale === volume.scale && entry.depthForward === volume.depthForward && entry.depthBackward === volume.depthBackward && entry.facing === volume.depthBackwardAthleteFacing) return entry.parts;
+  if (!entry && (typeof pose !== "object" || pose === null || !Object.isFrozen(pose))) return resolveSaberColliderParts(pose, volume);
   const key = `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${volume.depthBackwardAthleteFacing}`;
-  let parts = byVolume.get(key); if (!parts) { parts = resolveSaberColliderParts(pose, volume); byVolume.set(key, parts); }
-  lastSaberParts.set(byVolume, { scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, facing: volume.depthBackwardAthleteFacing, parts });
+  const parts = entry?.byVolume.get(key) ?? resolveSaberColliderParts(pose, volume);
+  if (!entry) { entry = { scale: undefined, depthForward: undefined, depthBackward: undefined, facing: undefined, parts, byVolume: new Map() }; saberPartsCache.set(/** @type {object} */ (pose), entry); }
+  entry.byVolume.set(key, parts);
+  entry.scale = volume.scale; entry.depthForward = volume.depthForward; entry.depthBackward = volume.depthBackward; entry.facing = volume.depthBackwardAthleteFacing; entry.parts = parts;
   return parts;
 }
-/** Most recent saber volume per pose cache. @type {WeakMap<object, {scale:unknown,depthForward:unknown,depthBackward:unknown,facing:unknown,parts:ReturnType<typeof resolveSaberColliderParts>}>} */
-const lastSaberParts = new WeakMap();
 /** Per note and window: history segments (start entry -> end entry) whose samples never touched it. @type {WeakMap<object, Map<string, WeakMap<object, object>>>} */
 const contactFreeSegmentCache = new WeakMap();
 /** @param {object} event @param {string} key @returns {WeakMap<object, object>} */
@@ -363,6 +366,11 @@ function flowContactFreeSegments(event, fields) {
   lastFlowMemo.set(event, { fields, segments });
   return segments;
 }
+/** The two newest segments are never remembered. @param {WeakMap<object, object>} memo @param {ReadonlyArray<object>} history @param {object} segment */
+function rememberContactFreeSegment(memo, history, segment) {
+  const index = history.indexOf(segment);
+  if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]);
+}
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 /**
@@ -370,14 +378,14 @@ const flowBoundsCache = new Map();
  * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
  */
 export const xrFlowNoteHalfDepthWu = 0.35;
-/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number | null} [xr3dOffsetMs] VR: sample time minus note center. */
-function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs = null) {
+/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
+function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offsetMs) {
   const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
-  if (xr3dOffsetMs !== null) {
-    const target = { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu }, z = xr3dOffsetMs * 0.006;
+  if (target !== null) {
+    const z = offsetMs * 0.006;
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
@@ -425,25 +433,41 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const memo = !reprojectEquipmentPose && Object.isFrozen(history) ? flowContactFreeSegments(event, [windowStart, windowEnd, volume.scale, volume.depthForward, volume.depthBackward, volume.depthBackwardAthleteFacing, solid3d, timingWindowMs]) : null;
   /** @type {Map<object, boolean> | null} */ let segmentTouched = null;
   const ascendingMemo = memo !== null && isAscendingHistory(history);
-  const times = overlapSampleTimes(history, windowStart, windowEnd, center);
+  // Samples of remembered contact-free segments are never generated: they can neither contact
+  // nor need the direction predicate.
+  const times = overlapSampleTimes(history, windowStart, windowEnd, center, ascendingMemo ? memo : null);
+  // Segments with direction-rejected samples: whether any of those samples touched the note.
+  /** @type {Map<object, boolean> | null} */ let rejectedTouched = null;
+  const target = solid3d ? { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu } : null;
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
       const t = times[sample];
       // Once real geometry suppresses near fallback, direction alone can reject
       // later samples. A direction pass still requires the exact real geometry.
       const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
-      if (qualified === false) continue;
+      if (qualified === false) {
+        // Geometry cannot change this sample's outcome, but a segment that never touched the note
+        // can be remembered so later frames stop re-testing its direction.
+        if (ascendingMemo) {
+          const index = segmentBefore(history, t);
+          if (index < history.length - 2 && t > history[index].t && rejectedTouched?.get(history[index]) !== true) {
+            (rejectedTouched ??= new Map()).set(history[index], flowSweptContactAtPose(box, target, resolvePoseAt(history, t), volume, timingWindowMs, t - center));
+          }
+        }
+        continue;
+      }
       let segment = null;
       if (memo) { const index = ascendingMemo ? segmentBefore(history, t) : linearSegmentBefore(history, t); if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-      if (!flowSweptContactAtPose(box, pose, volume, timingWindowMs, solid3d ? t - center : null)) continue;
+      if (!flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, t - center)) continue;
       if (segment) /** @type {Map<object, boolean>} */ (segmentTouched).set(segment, true);
       hadContact = true;
       if (qualified === true || !qualifiesHit || qualifiesHit(t)) return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
       onRejectedContact?.(t);
     }
   } finally { releaseSampleTimes(times); }
-  if (memo && segmentTouched) for (const [segment, touched] of segmentTouched) if (!touched) { const index = history.indexOf(/** @type {never} */ (segment)); if (index >= 0 && index < history.length - 2) memo.set(segment, history[index + 1]); }
+  if (memo && segmentTouched) for (const [segment, touched] of segmentTouched) if (!touched) rememberContactFreeSegment(memo, history, segment);
+  if (memo && rejectedTouched) for (const [segment, touched] of rejectedTouched) if (!touched && !segmentTouched?.has(segment)) rememberContactFreeSegment(memo, history, segment);
   // Wrong-way real contact must not be reclassified as a spatial near.
   if (hadContact) return null;
   // No contact: check for a near-miss. The saber must have been within a
@@ -638,11 +662,20 @@ const lastGloveParts = new WeakMap();
 const ascendingHistories = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number}>>} history */
 function isAscendingHistory(history) {
-  const frozen = Object.isFrozen(history); if (frozen) { const known = ascendingHistories.get(history); if (known !== undefined) return known; }
-  let ascending = true; for (let index = 1; index < history.length; index += 1) if (!(history[index].t > history[index - 1].t)) { ascending = false; break; }
-  if (frozen) ascendingHistories.set(history, ascending);
+  // One frame reads the same history thousands of times.
+  if (history === lastHistory) return lastHistoryAscending;
+  const frozen = Object.isFrozen(history);
+  let ascending = frozen ? ascendingHistories.get(history) : undefined;
+  if (ascending === undefined) {
+    ascending = true; for (let index = 1; index < history.length; index += 1) if (!(history[index].t > history[index - 1].t)) { ascending = false; break; }
+    if (frozen) ascendingHistories.set(history, ascending);
+  }
+  if (frozen) { lastHistory = history; lastHistoryAscending = ascending; }
   return ascending;
 }
+/** Most recent frozen history asked about. @type {ReadonlyArray<object> | null} */
+let lastHistory = null;
+let lastHistoryAscending = false;
 /** Linear form of segmentBefore for histories that are not strictly ascending. @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
 function linearSegmentBefore(history, t) { let index = 0; while (index < history.length - 1 && history[index + 1].t < t) index += 1; return index; }
 /** Where a forward walk for the first segment with t <= history[i + 1].t may start: segmentBefore for ascending histories, else 0. @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} t */
@@ -800,29 +833,36 @@ function hermiteVelocity(from, to, m0, p, duration) {
  * @param {number} start
  * @param {number} end
  * @param {number} center
+ * @param {WeakMap<object, object> | null} [skip] Ascending histories only: segments (start entry -> end
+ *   entry) whose times in (start entry, end entry] are left out.
  */
-function overlapSampleTimes(history, start, end, center) {
+function overlapSampleTimes(history, start, end, center, skip = null) {
   const times = acquireSampleTimes();
   // Ascending histories visit only entries/segments that can overlap [start, end]; same times.
   const ascending = isAscendingHistory(history);
   const first = ascending ? Math.max(0, segmentBefore(history, start) - 1) : 0;
   const lone = history.length === 1;
   if (lone && history[0].t >= start && history[0].t <= end) times.push(history[0].t);
+  // A stored time ends the previous segment, so it is left out with that segment.
+  let skipFrom = skip !== null && first > 0 && skip.get(history[first - 1]) === history[first];
   for (let index = first; index < history.length - 1; index += 1) {
     if (ascending && history[index].t > end) break;
     const from = history[index].t, to = history[index + 1].t;
+    const skipped = skip !== null && skip.get(history[index]) === history[index + 1];
     // Each stored time is pushed once, next to its own segment, so the list stays nearly sorted.
-    if (from >= start && from <= end) times.push(from);
+    const skipFromStart = skipFrom;
+    if (from >= start && from <= end && !skipFromStart) times.push(from);
+    skipFrom = skipped;
     const low = Math.max(start, from); const high = Math.min(end, to);
     if (low <= high && to > from) {
       // Dense VR histories (72-120 Hz, segments under 15 ms) need only 4 sub-steps (<4 ms apart);
       // webcam (~67 ms) and pointer (~17 ms) segments keep the original 24.
       const steps = to - from < 15 ? 4 : 24;
-      for (let step = 0; step <= steps; step += 1) times.push(low + (high - low) * step / steps);
-      if (center >= low && center <= high) times.push(center);
+      for (let step = 0; step <= steps; step += 1) { const time = low + (high - low) * step / steps; if (time > from ? !skipped || time > to : !skipFromStart) times.push(time); }
+      if (center >= low && center <= high && (center > from ? !skipped : !skipFromStart)) times.push(center);
     }
   }
-  if (history.length > 1) { const newest = history[history.length - 1].t; if (newest >= start && newest <= end) times.push(newest); }
+  if (history.length > 1) { const newest = history[history.length - 1].t; if (newest >= start && newest <= end && !skipFrom) times.push(newest); }
   // Ascending, distinct: what the Set-then-sort produced. A Set stores -0 as +0, hence `+ 0`.
   for (let index = 1; index < times.length; index += 1) {
     const value = times[index];

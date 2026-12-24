@@ -1310,7 +1310,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     const input = /** @type {DataRecord} */ (normalizedInput.input);
     if (input.sourceIdentity !== prior.sourceIdentity) return false;
     const candidate = /** @type {DataRecord | null} */ (normalizedInput.candidate);
-    if (candidate !== null && (candidate.provenance !== "measured" || JSON.stringify(candidate) !== (prior.evidenceJson ??= JSON.stringify(prior.evidence)))) return false;
+    // A different frame id or time already means different JSON: skip serialising fresh measurements.
+    if (candidate !== null && (candidate.provenance !== "measured" || candidate.measuredSourceFrameId !== prior.evidence.measuredSourceFrameId || candidate.measurementTimestampMs !== prior.evidence.measurementTimestampMs || JSON.stringify(candidate) !== (prior.evidenceJson ??= JSON.stringify(prior.evidence)))) return false;
     // An explicitly absent measurement needs no equipment observation. Held
     // poses still need the accepted anchor/mode/config. Their valid rotation or
     // scale may evolve on render ticks, but cannot add evidence or score here.
