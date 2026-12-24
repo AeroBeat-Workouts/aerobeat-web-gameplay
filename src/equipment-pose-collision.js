@@ -164,7 +164,9 @@ function pointInCylinder(cylinder, length, z, x, y) {
 }
 
 /** One rectangle edge (x = fixed when vertical, else y = fixed) against the cylinder: cap crossings,
- * then a ternary search for the closest point to the axis.
+ * then the exact closest point to the axis. Along the edge the squared radial distance is a convex
+ * quadratic, so its minimum inside the caps is a cap crossing, a corner (already tested by the
+ * caller) or its stationary point clamped to the edge.
  * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} cylinder @param {number} length @param {number} z
  * @param {number} fixed @param {number} low @param {number} high @param {boolean} vertical */
 function cylinderCrossesEdge(cylinder, length, z, fixed, low, high, vertical) {
@@ -176,26 +178,15 @@ function cylinderCrossesEdge(cylinder, length, z, fixed, low, high, vertical) {
     const crossing = low + (cap - projected) / slope;
     if (crossing >= low && crossing <= high && (vertical ? pointInCylinder(cylinder, length, z, fixed, crossing) : pointInCylinder(cylinder, length, z, crossing, fixed))) return true;
   }
-  const startX = start.x, startY = start.y, ax = axis.x, ay = axis.y, az = axis.z, vz = z - start.z;
-  let left = +low; let right = +high;
-  if (vertical) {
-    const vx = fixed - startX;
-    for (let iteration = 0; iteration < 80; iteration += 1) {
-      const a = left + (right - left) / 3; const b = right - (right - left) / 3;
-      const avy = a - startY, bvy = b - startY;
-      const aAxial = vx * ax + avy * ay + vz * az, bAxial = vx * ax + bvy * ay + vz * az;
-      if (vx * vx + avy * avy + vz * vz - aAxial * aAxial <= vx * vx + bvy * bvy + vz * vz - bAxial * bAxial) right = b; else left = a;
-    }
-  } else {
-    const vy = fixed - startY;
-    for (let iteration = 0; iteration < 80; iteration += 1) {
-      const a = left + (right - left) / 3; const b = right - (right - left) / 3;
-      const avx = a - startX, bvx = b - startX;
-      const aAxial = avx * ax + vy * ay + vz * az, bAxial = bvx * ax + vy * ay + vz * az;
-      if (avx * avx + vy * vy + vz * vz - aAxial * aAxial <= bvx * bvx + vy * vy + vz * vz - bAxial * bAxial) right = b; else left = a;
-    }
-  }
-  return vertical ? pointInCylinder(cylinder, length, z, fixed, (left + right) / 2) : pointInCylinder(cylinder, length, z, (left + right) / 2, fixed);
+  // d/du [u^2 - (rest + u * slope)^2] = 0, u measured from the axis start along the edge. The
+  // denominator is 1 - slope^2 written without cancellation; zero means the axis is parallel to the
+  // edge, where the radial distance is constant and any point of the edge will do.
+  const offset = fixed - (vertical ? start.x : start.y), across = vertical ? axis.x : axis.y;
+  const rest = offset * across + (z - start.z) * axis.z;
+  const denominator = across * across + axis.z * axis.z;
+  const origin = vertical ? start.y : start.x;
+  const nearest = Math.max(low, Math.min(high, denominator > 0 ? origin + slope * rest / denominator : origin));
+  return vertical ? pointInCylinder(cylinder, length, z, fixed, nearest) : pointInCylinder(cylinder, length, z, nearest, fixed);
 }
 
 /**
@@ -374,6 +365,11 @@ function flowContactFreeSegments(event, fields) {
 }
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
+/**
+ * VR Flow notes have depth, like VR Boxing targets (aerobeat-web-assembly-zguc4): a wide swing at
+ * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
+ */
+export const xrFlowNoteHalfDepthWu = 0.35;
 /** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number | null} [xr3dOffsetMs] VR: sample time minus note center. */
 function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs = null) {
   const parts = cachedSaberParts(pose, volume);
@@ -381,7 +377,7 @@ function flowSweptContactAtPose(box, pose, volume, timingWindowMs, xr3dOffsetMs 
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (xr3dOffsetMs !== null) {
-    const target = { x: box.centerX, y: box.centerY }, z = xr3dOffsetMs * 0.006;
+    const target = { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu }, z = xr3dOffsetMs * 0.006;
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }

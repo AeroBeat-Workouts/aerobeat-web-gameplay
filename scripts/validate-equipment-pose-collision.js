@@ -307,3 +307,21 @@ assert.equal(slice(pose("left_wrist", "flow", { x: 3, y: 1, z: 0 })), null, "wro
 const implementation = await readFile(new URL("../src/equipment-pose-collision.js", import.meta.url), "utf8");
 assert.doesNotMatch(implementation, /\.glb|\.gltf|mesh|modelBounds/iu, "collision math is GLB/model independent");
 console.log("Resolved equipment pose collision validation passed.");
+
+// zguc4: VR Flow notes have depth. Derrick's wide edge swings crossed the cell 8-10 cm off the
+// note's zero-thickness plane and missed. A blade sweeping down through the far-right cell while
+// 0.15 WU in front of the note plane now hits, as it does in VR Boxing (target halfDepth).
+{
+  const center = 1000, edgeNote = { centerTimestampMs: center, placement: 7 };
+  const history = Object.freeze(Array.from({ length: 33 }, (_, i) => {
+    const t = center - 176 + i * 11;
+    return Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 2.5, y: 1 - (t - center) * 0.05, z: 0.15 }) });
+  }));
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  const swept = sweptSaberContactsFlowTarget(edgeNote, history, 180, volume, null, undefined, undefined, undefined, true);
+  assert.ok(swept !== null && "firstContactMs" in swept, "VR Flow: a swing crossing the cell just off the note plane hits");
+  const far = history.map((entry) => Object.freeze({ t: entry.t, pose: pose("right_wrist", "flow", { ...entry.pose.anchor, z: 0.6 }) }));
+  const missed = sweptSaberContactsFlowTarget(edgeNote, Object.freeze(far), 180, volume, null, undefined, undefined, undefined, true);
+  assert.ok(missed === null || !("firstContactMs" in missed), "VR Flow: a swing well off the note plane (0.6 WU) still misses");
+  console.log("ok zguc4 VR Flow note depth");
+}
