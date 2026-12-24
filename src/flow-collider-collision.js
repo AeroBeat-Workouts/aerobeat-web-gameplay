@@ -41,7 +41,8 @@ export const defaultFlowColliderSettings = Object.freeze({
   algorithm: "swept_athlete_plane_v1",
   colliderRadius: 0.12,
   enforceAuthoredDirection: true,
-  directionToleranceDegrees: 45,
+  // Beat Saber's cut-direction allowance (Derrick, 5ovqk): every mode and input.
+  directionToleranceDegrees: 60,
   timingWindowMs: 180,
   colliderVisible: false,
   colliderScale: 1,
@@ -173,12 +174,21 @@ export function targetCenterForPlacement(placement) {
  * center (the old 0.375-radius target footprint is retired).
  *
  * @param {DataRecord} event
+ * @param {ReadonlyArray<number>} [rowY] Judge Y per row (row 0 = top); omitted keeps Y = 2 - row (VR passes xrFlowRowY).
  * @returns {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>}
  */
-export function flowNoteCellBox(event) {
+export function flowNoteCellBox(event, rowY) {
   const center = targetCenterForPlacement(Number(event.placement));
-  return Object.freeze({ centerX: center.x, centerY: center.y, halfX: 0.5, halfY: 0.5 });
+  return Object.freeze({ centerX: center.x, centerY: rowY ? rowY[Math.floor(Number(event.placement) / 4)] : center.y, halfX: 0.5, halfY: 0.5 });
 }
+
+/**
+ * VR Flow row heights (judge Y, row 0 = top), matching Beat Saber's 0.85 / 1.40 / 1.90 m for a
+ * 1.44 m shoulder: the middle row 4 cm below the calibrated shoulder, the bottom row 0.55 m below
+ * it and the top row 0.50 m above it (one cell = one 0.6 m lane; aerobeat-web-assembly-5ovqk).
+ * Webcam keeps the uniform grid.
+ */
+export const xrFlowRowY = Object.freeze([1 + (0.5 - 0.04) / 0.6, 1 - 0.04 / 0.6, 1 - (0.55 + 0.04) / 0.6]);
 
 /**
  * A bomb tests only a measured wrist-centered sphere, never a saber capsule,
@@ -190,15 +200,16 @@ export function flowNoteCellBox(event) {
  * @param {DataRecord} event
  * @param {ColliderSample} wrist
  * @param {DataRecord} settings
+ * @param {ReadonlyArray<number>} [rowY] VR row heights (xrFlowRowY); omitted keeps the uniform grid.
  */
-export function wristBombSphereContactsFlowTarget(event, wrist, settings) {
+export function wristBombSphereContactsFlowTarget(event, wrist, settings, rowY) {
   const scale = Number(settings.wristBombColliderScale ?? 1);
   if (scale === 0) return false;
   const timingWindowMs = Number(settings.timingWindowMs);
   if (wrist.songTimeMs < Number(event.centerTimestampMs) - timingWindowMs || wrist.songTimeMs > Number(event.centerTimestampMs) + timingWindowMs) return false;
-  const center = targetCenterForPlacement(Number(event.placement));
-  const dx = wrist.sx - center.x;
-  const dy = wrist.sy - center.y;
+  const center = flowNoteCellBox(event, rowY);
+  const dx = wrist.sx - center.centerX;
+  const dy = wrist.sy - center.centerY;
   const radius = 0.22 * Number(settings.bombScale ?? 1) + WRIST_BOMB_RADIUS_WU * scale;
   return dx * dx + dy * dy <= radius * radius + Number.EPSILON;
 }

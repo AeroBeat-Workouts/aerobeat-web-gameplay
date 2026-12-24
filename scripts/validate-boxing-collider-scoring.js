@@ -335,9 +335,9 @@ for (const facing of [false, true]) {
   const exact = createBoxingColliderSettings(settings());
   assert.deepEqual(Object.keys(exact).sort(), ["algorithm", "bottomRowReachWU", "colliderDepthBackward", "colliderDepthBackwardAthleteFacing", "colliderDepthForward", "colliderRadius", "colliderScale", "colliderVisible", "directionToleranceDegrees", "enforceAuthoredDirection", "guardCountMode", "schema", "topRowReachWU", "timingWindowMs", "version"].sort());
   // 0.0.53: the authored-direction toggle is enforced by default (both flow and
-  // boxing mirrors); directionToleranceDegrees stays at 45.
+  // boxing mirrors); directionToleranceDegrees is Beat Saber's 60 (5ovqk, all modes).
   assert.equal(defaultBoxingColliderSettings.enforceAuthoredDirection, true, "boxing default enforces authored direction");
-  assert.equal(defaultBoxingColliderSettings.directionToleranceDegrees, 45, "default tolerance stays 45");
+  assert.equal(defaultBoxingColliderSettings.directionToleranceDegrees, 60, "default tolerance is 60 (5ovqk)");
   assert.equal(exact.colliderVisible,false,"boxing visibility defaults off");
   assert.equal(createBoxingColliderSettings(settings({colliderVisible:true})).colliderVisible,true,"assembly four-field boxing volume accepted");
   for (const scale of [0, 0.00001, 0.24999, 4.00001, 9999999]) {
@@ -795,7 +795,7 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
   // every field; the partition record itself only materialises on the first
   // judgement, so we compare the exported identity function directly.
   // enforceAuthoredDirection now defaults to true, so the identity variant flips it off.
-  const identityVariants = [settings({ topRowReachWU: 0.5 }), settings({ bottomRowReachWU: 0.5 }), settings({ guardCountMode: "gesture" }), settings({ colliderRadius: 0.2 }), settings({ directionToleranceDegrees: 60 }), settings({ timingWindowMs: 240 }), settings({ enforceAuthoredDirection: false })];
+  const identityVariants = [settings({ topRowReachWU: 0.5 }), settings({ bottomRowReachWU: 0.5 }), settings({ guardCountMode: "gesture" }), settings({ colliderRadius: 0.2 }), settings({ directionToleranceDegrees: 45 }), settings({ timingWindowMs: 240 }), settings({ enforceAuthoredDirection: false })];
   for (const next of identityVariants) {
     assert.notEqual(boxingColliderSettingsIdentity(next), basePartition.boxingColliderSettingsIdentity, `${JSON.stringify(next)} changes the score identity`);
   }

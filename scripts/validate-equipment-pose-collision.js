@@ -6,7 +6,7 @@ import { colliderDefaultDepthWu, colliderSettingsDefaults, equipmentEulerDegrees
 import { flowSolidBladeRadiusWu, saberGeometry } from "@aerobeat/web-contracts/equipment-contracts";
 import { beatInsideColliderDepth, colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, internalFlowFirstContactSliceT, sweptSaberContactsFlowTarget, equipmentPoseAnchorEpsilonWu, equipmentPoseContractsCommit, resolvedGloveObbContactsBoxingTarget, sweptGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget } from "../src/equipment-pose-collision.js";
 
-import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity } from "../src/flow-collider-collision.js";
+import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, xrFlowRowY } from "../src/flow-collider-collision.js";
 import { createBoxingColliderSettings, defaultBoxingColliderSettings, boxingColliderSettingsIdentity } from "../src/boxing-collider-collision.js";
 
 for (const [create, defaults, identity, modeDefault] of [[createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, false], [createBoxingColliderSettings, defaultBoxingColliderSettings, boxingColliderSettingsIdentity, true]]) {
@@ -344,4 +344,24 @@ console.log("Resolved equipment pose collision validation passed.");
   const topMiss = result(above);
   assert.ok(topMiss === null || !("firstContactMs" in topMiss), "VR Flow: 0.15 cell above the cell is outside Beat Saber's shorter face");
   console.log("ok 5ovqk VR Flow note face");
+}
+
+// 5ovqk: VR Flow rows sit at Beat Saber's heights relative to the calibrated shoulder (judge Y 1):
+// middle 4 cm below it, bottom 0.55 m below the middle, top 0.50 m above it. For a 1.44 m
+// shoulder that is 0.85 / 1.40 / 1.90 m. A horizontal swing at the new top-row height hits a top
+// note; the same swing at the old uniform height (Y 2, 14 cm higher than Beat Saber's) misses its
+// lower half-face. Webcam keeps the uniform grid. Direction tolerance is Beat Saber's ±60°.
+{
+  const metres = (y) => 1.44 + (y - 1) * 0.6;
+  assert.deepEqual(xrFlowRowY.map((y) => Math.round(metres(y) * 1000) / 1000), [1.9, 1.4, 0.85], "VR Flow rows at Beat Saber's 1.90 / 1.40 / 0.85 m for a 1.44 m shoulder");
+  assert.equal(defaultFlowColliderSettings.directionToleranceDegrees, 60, "Beat Saber's ±60° cut-direction allowance");
+  const center = 1000, note = { centerTimestampMs: center, placement: 1 };
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  const swingAt = (y) => Object.freeze(Array.from({ length: 33 }, (_, i) => { const t = center - 176 + i * 11; return Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.2 + (t - center) * 0.01, y, z: 0 }) }); }));
+  const vr = (h) => { const r = sweptSaberContactsFlowTarget(note, h, 180, volume, null, undefined, undefined, undefined, true); return r !== null && "firstContactMs" in r; };
+  assert.ok(vr(swingAt(xrFlowRowY[0])), "VR Flow: a swing at Beat Saber's top-row height hits a top note");
+  assert.ok(!vr(swingAt(2.25)), "VR Flow: a swing at the old top row's upper edge misses the lower Beat Saber row");
+  const cam = (h) => { const r = sweptSaberContactsFlowTarget(note, h, 180, volume); return r !== null && "firstContactMs" in r; };
+  assert.ok(cam(swingAt(2.25)), "webcam Flow keeps the uniform grid (top row at Y 2)");
+  console.log("ok 5ovqk VR Flow Beat Saber rows and ±60°");
 }
