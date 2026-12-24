@@ -319,7 +319,8 @@ for (const facing of [false, true]) {
     send(front, 819, [1, 1], [3, 1], [3, 2]);
     assert.equal(front.getJudgements().length, 0, `forward ${depth} cannot score before the independent base window`);
     send(front, 1000, [1, 1], [3, 1], [3, 2]);
-    assert.deepEqual(front.getJudgements().map(j => j.result), depth >= 1 ? ["hit"] : [], `forward ${depth} only reaches the incoming center after its negative-Z cap crosses the hit plane`);
+    // z0sc2: the webcam target is 1.65 WU deep, so a glove on the hit plane meets it at the centre at any forward depth.
+    assert.deepEqual(front.getJudgements().map(j => j.result), ["hit"], `forward ${depth} reaches the deep webcam target at its centre`);
   }
   for (const depth of [0, 0.00001, 0.5, 5]) {
     const rear = ready([event], settings({ colliderDepthBackward: depth }));
@@ -1007,6 +1008,19 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
     judgementsAt(simOwn).sort((a, b) => a[0].localeCompare(b[0])),
     [["sim-own-l", "hit", []], ["sim-own-r", "hit", []]],
     "control: each own hand in its own box still hits (harness produces hits)");
+}
+
+// z0sc2: a webcam straight whose glove reaches the target 150 ms early or 150 ms late now hits
+// (the zero-thickness target used to meet the glove only from about -36 to +49 ms). A glove one
+// lane over still misses, and so does a glove on the target 200 ms early, outside the window.
+{
+  const event = beat("z0sc2-punch", 1000, "straight_left", { placement: 5 });
+  const at = (ms, x) => { const c = ready([event], settings()); send(c, ms - 20, [x, -0.4], [3, 1], [3, 2]); send(c, ms, [x, 1], [3, 1], [3, 2]); send(c, ms + 20, [x, -0.4], [3, 1], [3, 2]); send(c, 2100, [x, -0.4], [3, 1], [3, 2]); return c.getJudgements().map(j => j.result); };
+  assert.deepEqual(at(850, 1), ["hit"], "webcam punch 150 ms early hits");
+  assert.deepEqual(at(1150, 1), ["hit"], "webcam punch 150 ms late hits");
+  assert.deepEqual(at(1000, 2.9), ["miss"], "webcam punch in the neighbouring lane misses");
+  assert.deepEqual(at(800, 1), ["miss"], "webcam punch 200 ms early misses");
+  console.log("ok z0sc2 webcam Boxing depth box spans the timing window");
 }
 
 console.log("Boxing Collider deterministic scoring validation passed.");
