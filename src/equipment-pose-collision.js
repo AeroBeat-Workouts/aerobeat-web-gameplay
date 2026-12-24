@@ -471,7 +471,9 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       const t = nearTimes[sample];
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
       const parts = cachedSaberParts(pose, volume);
-      if (volume.scale !== 0 && parts.some((capsule) => saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
+      // VR (Derrick, 5ovqk): an Almost is "same cell but collider miss" - the blade passes through
+      // the note's own cell (in the grid plane) without touching its hit box. Webcam keeps the margin.
+      if (volume.scale !== 0 && parts.some((capsule) => solid3d ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
     }
   } finally { releaseSampleTimes(nearTimes); }
   if (firstNearMs !== null) return Object.freeze({ nearMiss: true, firstNearMs });
@@ -537,6 +539,11 @@ export function internalFlowFirstContactSliceT(event, history, timingWindowMs, v
   const projection = ((locus.x - box.centerX) * direction.x + (locus.y - box.centerY) * direction.y) / (2 * halfExtent);
   const sliceT = Math.max(0.15, Math.min(0.85, 0.5 + projection));
   return Number.isFinite(sliceT) ? sliceT : null;
+}
+
+/** VR Almost: any point of the blade axis lies inside the note's cell in the grid plane (XY). @param {Readonly<{start:{x:number,y:number},end:{x:number,y:number}}>} capsule @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box */
+function saberCrossesCell(capsule, box) {
+  return segmentContactsRectangle(capsule.start, capsule.end, { minX: box.centerX - box.halfX, maxX: box.centerX + box.halfX, minY: box.centerY - box.halfY, maxY: box.centerY + box.halfY }, 0);
 }
 
 /**

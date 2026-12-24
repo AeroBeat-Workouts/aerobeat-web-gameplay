@@ -212,7 +212,7 @@ if (only !== "guard") {
     return { name: scenario.name, ticks, ...summary, sha256: hash.digest("hex") };
   });
   if (write) {
-    writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/frame-work-golden", version: 1, note: "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth scoring change (aerobeat-web-assembly-zguc4). Do not regenerate to make a perf change pass.", results }, null, 1)}\n`);
+    writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/frame-work-golden", version: 1, note: "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4) and Almost-in-cell (5ovqk) scoring changes. Do not regenerate to make a perf change pass.", results }, null, 1)}\n`);
     for (const r of results) console.log(JSON.stringify(r));
   } else {
     const golden = JSON.parse(readFileSync(GOLDEN, "utf8"));
