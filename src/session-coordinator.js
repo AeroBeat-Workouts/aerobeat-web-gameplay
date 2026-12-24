@@ -114,8 +114,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let sessionPurpose = /** @type {AeroGameplaySessionPurpose} */ ("play");
   /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
   let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
-  /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. */
-  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
+  /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. The punch check looks back 200 ms: Derrick's straights peak 165-245 ms before the glove meets the target, by then already pulling back (5ovqk). */
+  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
