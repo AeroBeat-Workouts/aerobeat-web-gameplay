@@ -1,32 +1,32 @@
 {
  "schema": "aerobeat/frame-work-golden",
  "version": 1,
- "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth scoring change (aerobeat-web-assembly-zguc4). Do not regenerate to make a perf change pass.",
+ "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) scoring changes. Do not regenerate to make a perf change pass.",
  "results": [
   {
    "name": "flow-xr",
    "ticks": 1591,
    "state": "completed",
    "counts": {
-    "hit:great": 100,
-    "miss:miss": 15,
+    "hit:great": 106,
+    "miss:miss": 9,
     "miss:almost": 1,
-    "bomb:contact": 6,
+    "bomb:contact": 8,
     "wall:contact": 3,
-    "bomb:avoided": 5,
+    "bomb:avoided": 3,
     "wall:avoided": 4
    },
    "score": [
-    30550
+    42450
    ],
-   "sha256": "f637fdad876c824997b2c038cea3b12bbf4650711a7d14a73585fb44bc37e60f"
+   "sha256": "d6e4579f8b8068bee40b62d549a5df00ae9269489deeaf4439c4d76f99ad209d"
   },
   {
    "name": "flow-camera-interrupted",
    "ticks": 514,
    "state": "completed",
    "counts": {
-    "hit:great": 58,
+    "hit:great": 59,
     "miss:miss": 2,
     "bomb:avoided": 4,
     "wall:avoided": 2,
@@ -34,9 +34,9 @@
     "wall:contact": 1
    },
    "score": [
-    30100
+    30900
    ],
-   "sha256": "47c8a7c729a6f095118316bfd28a81a43777ab7de218c809dcd88a6d5bcb28de"
+   "sha256": "fcb7617273c44a05b8c9f36fefaef1fe1179c31bd6a2b1f3105f4f923563e55e"
   },
   {
    "name": "boxing-xr",
@@ -52,7 +52,7 @@
    "score": [
     54350
    ],
-   "sha256": "29e30c1bc6368fdaf19df63e95f99b402b877f6d285b2fa48b8b41dca45223b2"
+   "sha256": "57df615baa1c2cfd08183e380f2c2f4d148b42292748cf18d817be3d87339b3e"
   },
   {
    "name": "boxing-camera-interrupted",
@@ -60,15 +60,15 @@
    "state": "completed",
    "counts": {
     "hit:good": 4,
-    "hit:great": 43,
-    "miss:miss": 22,
+    "hit:great": 47,
+    "miss:miss": 18,
     "obstacle:avoided": 2,
     "obstacle:contact": 1
    },
    "score": [
-    9500
+    12750
    ],
-   "sha256": "2b85bb137ff021b0171674d5b8b87277ad29276ed8e05b64b9def4b2c4cf50e8"
+   "sha256": "35c6e0d4257afbb0eb6ccaf250ae96e6e7b4eadcfc6e5b196805704f91613181"
   }
  ]
 }

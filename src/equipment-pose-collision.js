@@ -1,7 +1,7 @@
 // @ts-check
 
 import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose, interpolateResolvedEquipmentPoses } from "@aerobeat/web-contracts";
-import { authoredDirectionCone, flowNoteCellBox } from "./flow-collider-collision.js";
+import { authoredDirectionCone, flowNoteCellBox, xrFlowRowY } from "./flow-collider-collision.js";
 
 /** @typedef {Readonly<Record<string, unknown>>} DataRecord */
 /** @typedef {Readonly<{x:number,y:number}>} Point2 */
@@ -424,7 +424,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const center = Number(event.centerTimestampMs);
   // A history outside both the hit window and the near sub-window yields no sample time (exact early exit).
   if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs)) return null;
-  const box = flowNoteCellBox(event);
+  const box = flowNoteCellBox(event, solid3d ? xrFlowRowY : undefined);
   const windowStart = center - timingWindowMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
@@ -510,12 +510,13 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
  * @param {Readonly<{firstContactMs:number,hitDepthHalf:HitDepthHalf}> | null} contact Exact swept hit (not near-miss).
  * @param {number | null} [afterWindowMs]
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
+ * @param {ReadonlyArray<number>} [rowY] VR row heights (xrFlowRowY), as the swept test used.
  * @returns {number | null}
  */
-export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose) {
+export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose, rowY) {
   const t = contact?.firstContactMs;
   if (!Number.isFinite(t) || !history.length || contact?.hitDepthHalf !== (t < Number(event.centerTimestampMs) ? "front" : "back")) return null;
-  const box = flowNoteCellBox(event);
+  const box = flowNoteCellBox(event, rowY);
   const center = Number(event.centerTimestampMs);
   if (t < center - timingWindowMs || t > (afterWindowMs ?? center + timingWindowMs)) return null;
   const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);

@@ -17,7 +17,7 @@ import {
 } from "@aerobeat/web-contracts";
 import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometry, maximumObstaclesPerChart } from "@aerobeat/web-contracts/obstacle-contracts";
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
-import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsBounds, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget } from "./flow-collider-collision.js";
+import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsBounds, flowColliderSettingsIdentity, isContinuousColliderSegment, maximumColliderJudgementAgeMs, maximumColliderSampleFreshnessMs, maximumColliderSampleGapMs, matchesAuthoredDirection, measuredColliderSample, wristBombSphereContactsFlowTarget, xrFlowRowY } from "./flow-collider-collision.js";
 import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInwardShare, createBoxingColliderSettings, defaultBoxingColliderSettings, guardGestureFromEvidence, matchesBoxingAuthoredDirection, boxingColliderTargetCenter } from "./boxing-collider-collision.js";
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity } from "./knee-collider-collision.js";
@@ -2043,7 +2043,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
     }
     accepted.sort((a, b) => Number(a.event.centerTimestampMs) - Number(b.event.centerTimestampMs) || compareCodePoints(String(a.event.eventId), String(b.event.eventId)));
     for (const candidate of accepted) {
-      const sliceT = internalFlowFirstContactSliceT(candidate.event, candidate.poseHistory, candidate.windowMs, candidate.volume, candidate.contact, candidate.afterWindowMs, frameReprojector());
+      const sliceT = internalFlowFirstContactSliceT(candidate.event, candidate.poseHistory, candidate.windowMs, candidate.volume, candidate.contact, candidate.afterWindowMs, frameReprojector(), sessionInputKind === "xr" ? xrFlowRowY : undefined);
       recordJudgementAt(candidate.event, "hit", Object.freeze([]), /** @type {AeroGameplayEvidenceSnapshot} */ (latestEvidence), false, candidate.contact.firstContactMs, candidate.contact.hitDepthHalf);
       if (sliceT !== null && Number.isFinite(sliceT) && sliceT >= 0.15 && sliceT <= 0.85) flowSliceByEventId.set(String(candidate.event.eventId), sliceT);
     }
@@ -2178,8 +2178,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
       if (rightContinuous && priorRight && right) { const coverageStart = Math.max(start, priorRight.songTimeMs); const coverageEnd = Math.min(end, right.songTimeMs); if (coverageStart <= coverageEnd) tracker = { ...tracker, rightCoverage: addInterval(tracker.rightCoverage, coverageStart, coverageEnd) }; }
       // Bombs belong only to the two measured wrist spheres; equipment poses
       // remain the independent note authority and never extend bomb reach.
-      const leftContact = !evaluateLeft || left === null ? null : wristBombSphereContactsFlowTarget(bomb, left, settings) ? left.songTimeMs : null;
-      const rightContact = !evaluateRight || right === null ? null : wristBombSphereContactsFlowTarget(bomb, right, settings) ? right.songTimeMs : null;
+      const leftContact = !evaluateLeft || left === null ? null : wristBombSphereContactsFlowTarget(bomb, left, settings, sessionInputKind === "xr" ? xrFlowRowY : undefined) ? left.songTimeMs : null;
+      const rightContact = !evaluateRight || right === null ? null : wristBombSphereContactsFlowTarget(bomb, right, settings, sessionInputKind === "xr" ? xrFlowRowY : undefined) ? right.songTimeMs : null;
       const contact = leftContact === null ? rightContact ?? undefined : rightContact === null ? leftContact : Math.min(Number(leftContact), Number(rightContact));
       if (contact !== undefined && tracker.contactTimelinePositionMs === null) {
         tracker = { ...tracker, contactTimelinePositionMs: Number(contact), consequenceApplied: true };
