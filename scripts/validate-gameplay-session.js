@@ -1765,9 +1765,10 @@ for (const [label, wristX, timeMs] of [
     sendFrozen(c, 900, 600, [0, 0], [0, 1], 2);
     sendMeasured(c, 950, [0, 0], [2, 1], "fr-resume-f2");
     // Recovery reconstructs from the real 600ms measurement, not a synthetic
-    // 900ms frozen node. The 24-step overlap probes [820,950] first contact
-    // at 841.67ms; frozen publications cannot flatten the measured bracket.
-    assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result, j.committedTimelinePositionMs, j.timingOffsetMs]), [["fr-resume", "hit", 950, -158.33333333333337]], "measured frame after the freeze hits normally via the measured path");
+    // 900ms frozen node. The webcam target's depth spans the window (z0sc2), so the
+    // reconstructed approach first touches it at the window start (820ms, -180ms);
+    // frozen publications cannot flatten the measured bracket.
+    assert.deepEqual(c.getJudgements().map((j) => [j.eventId, j.result, j.committedTimelinePositionMs, j.timingOffsetMs]), [["fr-resume", "hit", 950, -180]], "measured frame after the freeze hits normally via the measured path");
     sendMeasured(c, 1200, [0, 0], [2, 1], "fr-resume-f3");
     assert.equal(c.getJudgements().length, 1, "resume hit is not re-scored by later measured frames");
     assert.equal(c.getSnapshot().session.state, "playing");

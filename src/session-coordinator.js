@@ -115,7 +115,15 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
   let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. */
-  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35, xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
+  const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35,
+xrPunchLookbackMs = 120, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
+  /**
+   * Webcam has no real depth: the glove sits on the hit plane, so the target's depth is its timing
+   * window (notes move 0.006 WU/ms). Depth plus the 0.51 WU glove spans the whole ±window: 1.65 WU
+   * at the default 180 ms (z0sc2; a zero-thickness square met the glove for only ~85 ms).
+   * @param {number} windowMs
+   */
+  const webcamBoxingTargetHalfDepthWu = (windowMs) => Math.max(0, windowMs * 0.006 - 0.255);
   // Configuration-only temporal rules for recorded Play, never input authority.
   let recordedPlayReplay = false;
   let timestampMs = 0;
@@ -2314,7 +2322,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const punchHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory, punchWindowMs = Number(boxingColliderSettings.timingWindowMs);
         if (sweptBoxingWindowMissesHistory(punchHistory, Number(event.centerTimestampMs), punchWindowMs, (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), punchWindowMs) : null)) continue;
         const placement = Number(event.spatialTarget.targetCell);
-        const target = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(placement, /** @type {"straight"|"hook"|"uppercut"} */ (action.slice(0, action.indexOf("_"))), reach), ...(sessionInputKind === "xr" ? { halfSize: xrBoxingTargetHalfSizeWu, halfDepth: xrBoxingTargetHalfDepthWu } : {}) });
+        const target = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(placement, /** @type {"straight"|"hook"|"uppercut"} */ (action.slice(0, action.indexOf("_"))), reach), ...(sessionInputKind === "xr" ? { halfSize: xrBoxingTargetHalfSizeWu, halfDepth: xrBoxingTargetHalfDepthWu } : { halfDepth: webcamBoxingTargetHalfDepthWu(punchWindowMs) }) });
         // Swept test: the shared flat-ended glove cylinder intersects the
         // authored XY note rectangle at its moving song-time Z. Depth controls
         // cylinder length only; the timing window is independent.
@@ -2322,13 +2330,10 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const volume = colliderVolumeSettings(boxingColliderSettings);
         const poseHistory = hand === "right" ? evaluationRightPoseHistory : evaluationLeftPoseHistory;
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : undefined);
-
+        // VR needs a real punch at the contact; webcam needs the authored direction there. Either way a
+        // rejected overlap lets a later overlap in the window count.
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : (contactMs) => { const samples = directionSamplesAtContact(poseHistory, contactMs, current); return matchesBoxingAuthoredDirection(action, samples.first, samples.second, boxingColliderSettings.enforceAuthoredDirection === true, Number(boxingColliderSettings.directionToleranceDegrees)); });
         if (swept === null) continue;
-        // VR: the swept test already required a real punch (not a held hand) at the contact it returns.
-        if (sessionInputKind === "xr") { candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf }); continue; }
-        const directionSamples = directionSamplesAtContact(poseHistory, swept.firstContactMs, current);
-        if (!matchesBoxingAuthoredDirection(action, directionSamples.first, directionSamples.second, boxingColliderSettings.enforceAuthoredDirection === true, Number(boxingColliderSettings.directionToleranceDegrees))) continue;
         candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf });
       } else if (action === "guard") {
         const target = /** @type {DataRecord | undefined} */ (event.guardTarget);
@@ -2337,8 +2342,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
         const guardWindowMs = Number(boxingColliderSettings.timingWindowMs);
         if (sweptBoxingWindowMissesHistory(evaluationLeftPoseHistory, Number(event.centerTimestampMs), guardWindowMs) || sweptBoxingWindowMissesHistory(evaluationRightPoseHistory, Number(event.centerTimestampMs), guardWindowMs)) continue;
         const leftCell = Number(target.leftCell); const rightCell = Number(target.rightCell);
-        const leftTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(leftCell, "guard", reach) });
-        const rightTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(rightCell, "guard", reach) });
+        const leftTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(leftCell, "guard", reach), ...(sessionInputKind === "xr" ? {} : { halfDepth: webcamBoxingTargetHalfDepthWu(guardWindowMs) }) });
+        const rightTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(rightCell, "guard", reach), ...(sessionInputKind === "xr" ? {} : { halfDepth: webcamBoxingTargetHalfDepthWu(guardWindowMs) }) });
         const windowMs = Number(boxingColliderSettings.timingWindowMs);
         const volume = colliderVolumeSettings(boxingColliderSettings);
         // Guard poses use each role's exact resolved glove hull, swept across

@@ -1,7 +1,7 @@
 {
  "schema": "aerobeat/frame-work-golden",
  "version": 1,
- "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) scoring changes. Do not regenerate to make a perf change pass.",
+ "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) and the webcam Boxing depth box (z0sc2) scoring changes. Do not regenerate to make a perf change pass.",
  "results": [
   {
    "name": "flow-xr",
@@ -59,16 +59,16 @@
    "ticks": 514,
    "state": "completed",
    "counts": {
-    "hit:good": 4,
-    "hit:great": 47,
-    "miss:miss": 18,
+    "hit:good": 7,
+    "hit:great": 60,
+    "miss:miss": 3,
     "obstacle:avoided": 2,
     "obstacle:contact": 1
    },
    "score": [
-    12750
+    38100
    ],
-   "sha256": "35c6e0d4257afbb0eb6ccaf250ae96e6e7b4eadcfc6e5b196805704f91613181"
+   "sha256": "0083202ea242d16ea8421fbc78c8d1f26ad04888045027afa81348e79cfa7057"
   }
  ]
 }
