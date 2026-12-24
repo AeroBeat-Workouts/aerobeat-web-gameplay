@@ -9,17 +9,17 @@
    "state": "completed",
    "counts": {
     "hit:great": 99,
-    "miss:miss": 15,
-    "miss:almost": 2,
+    "miss:miss": 16,
+    "miss:almost": 1,
     "bomb:contact": 6,
     "wall:contact": 3,
     "bomb:avoided": 5,
     "wall:avoided": 4
    },
    "score": [
-    33850
+    30350
    ],
-   "sha256": "bd708d6e09c9f265bbf5edfc0448cb31d61eae7e981dc313f62293e5e87cca76"
+   "sha256": "f9d6c71cd5ba669fef1c1e2844573e09f068bd3502a74330ff9c53d93e2c8465"
   },
   {
    "name": "flow-camera-interrupted",
