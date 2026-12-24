@@ -450,7 +450,10 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
         // can be remembered so later frames stop re-testing its direction.
         if (ascendingMemo) {
           const index = segmentBefore(history, t);
-          if (index < history.length - 2 && t > history[index].t && rejectedTouched?.get(history[index]) !== true) {
+          // Short segments only: trimming the entry before a segment changes its spline, and only a
+          // segment this short has left every live note window by then (1400 ms trim, 300 ms window,
+          // 1000 ms Play deadline).
+          if (index < history.length - 2 && t > history[index].t && history[index + 1].t - history[index].t < 100 && rejectedTouched?.get(history[index]) !== true) {
             (rejectedTouched ??= new Map()).set(history[index], flowSweptContactAtPose(box, target, resolvePoseAt(history, t), volume, timingWindowMs, t - center));
           }
         }
