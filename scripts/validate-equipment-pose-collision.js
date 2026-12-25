@@ -6,7 +6,7 @@ import { colliderDefaultDepthWu, colliderSettingsDefaults, equipmentEulerDegrees
 import { flowSolidBladeRadiusWu, saberGeometry } from "@aerobeat/web-contracts/equipment-contracts";
 import { beatInsideColliderDepth, colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, internalFlowFirstContactSliceT, sweptSaberContactsFlowTarget, equipmentPoseAnchorEpsilonWu, equipmentPoseContractsCommit, resolvedGloveObbContactsBoxingTarget, sweptGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget } from "../src/equipment-pose-collision.js";
 
-import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity } from "../src/flow-collider-collision.js";
+import { createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, xrFlowRowY } from "../src/flow-collider-collision.js";
 import { createBoxingColliderSettings, defaultBoxingColliderSettings, boxingColliderSettingsIdentity } from "../src/boxing-collider-collision.js";
 
 for (const [create, defaults, identity, modeDefault] of [[createFlowColliderSettings, defaultFlowColliderSettings, flowColliderSettingsIdentity, false], [createBoxingColliderSettings, defaultBoxingColliderSettings, boxingColliderSettingsIdentity, true]]) {
@@ -320,8 +320,79 @@ console.log("Resolved equipment pose collision validation passed.");
   const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
   const swept = sweptSaberContactsFlowTarget(edgeNote, history, 180, volume, null, undefined, undefined, undefined, true);
   assert.ok(swept !== null && "firstContactMs" in swept, "VR Flow: a swing crossing the cell just off the note plane hits");
-  const far = history.map((entry) => Object.freeze({ t: entry.t, pose: pose("right_wrist", "flow", { ...entry.pose.anchor, z: 0.6 }) }));
-  const missed = sweptSaberContactsFlowTarget(edgeNote, Object.freeze(far), 180, volume, null, undefined, undefined, undefined, true);
-  assert.ok(missed === null || !("firstContactMs" in missed), "VR Flow: a swing well off the note plane (0.6 WU) still misses");
-  console.log("ok zguc4 VR Flow note depth");
+  const at = (z) => Object.freeze(history.map((entry) => Object.freeze({ t: entry.t, pose: pose("right_wrist", "flow", { ...entry.pose.anchor, z }) })));
+  const hits = (z) => { const r = sweptSaberContactsFlowTarget(edgeNote, at(z), 180, volume, null, undefined, undefined, undefined, true); return r !== null && "firstContactMs" in r; };
+  // 5ovqk: Beat Saber's box reaches 0.25 m (0.417 cell) toward the player and is 1 m (1.667 cells) deep.
+  assert.ok(hits(0.9), "VR Flow: a cut 0.54 m nearer the body than the note plane hits (Derrick's typical cut)");
+  assert.ok(!hits(-0.6), "VR Flow: a swing 0.36 m beyond the note plane misses");
+  assert.ok(!hits(1.4), "VR Flow: a swing 0.84 m nearer the body than the note plane misses");
+  console.log("ok zguc4/5ovqk VR Flow note depth");
+}
+
+// 5ovqk: VR Flow note face is Beat Saber's 0.8 m x 0.5 m (1.333 x 0.833 cells): wider than a cell,
+// shorter than a cell. A vertical swing 0.15 cell past the side edge hits; a horizontal swing 0.15
+// cell past the top edge misses.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 }; // cell centre (1, 1)
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  const sweep = (fn) => Object.freeze(Array.from({ length: 33 }, (_, i) => { const t = center - 176 + i * 11; return Object.freeze({ t, pose: fn(t) }); }));
+  const result = (h) => sweptSaberContactsFlowTarget(note, h, 180, volume, null, undefined, undefined, undefined, true);
+  const vertical = sweep((t) => pose("right_wrist", "flow", { x: 1.65, y: 1 - (t - center) * 0.05, z: 0 }, { orientation: orientation(0, 0, 90) }));
+  const sideHit = result(vertical);
+  assert.ok(sideHit !== null && "firstContactMs" in sideHit, "VR Flow: 0.15 cell past the side edge is inside Beat Saber's wider face");
+  const above = sweep((t) => pose("right_wrist", "flow", { x: 0.8 - (t - center) * 0.05, y: 1.65, z: 0 }));
+  const topMiss = result(above);
+  assert.ok(topMiss === null || !("firstContactMs" in topMiss), "VR Flow: 0.15 cell above the cell is outside Beat Saber's shorter face");
+  console.log("ok 5ovqk VR Flow note face");
+}
+
+// 5ovqk: VR Flow rows sit at Beat Saber's heights relative to the calibrated shoulder (judge Y 1):
+// middle 4 cm below it, bottom 0.55 m below the middle, top 0.50 m above it. For a 1.44 m
+// shoulder that is 0.85 / 1.40 / 1.90 m. A horizontal swing at the new top-row height hits a top
+// note; the same swing at the old uniform height (Y 2, 14 cm higher than Beat Saber's) misses its
+// lower half-face. Webcam keeps the uniform grid. Direction tolerance is Beat Saber's ±60°.
+{
+  const metres = (y) => 1.44 + (y - 1) * 0.6;
+  assert.deepEqual(xrFlowRowY.map((y) => Math.round(metres(y) * 1000) / 1000), [1.9, 1.4, 0.85], "VR Flow rows at Beat Saber's 1.90 / 1.40 / 0.85 m for a 1.44 m shoulder");
+  assert.equal(defaultFlowColliderSettings.directionToleranceDegrees, 60, "Beat Saber's ±60° cut-direction allowance");
+  const center = 1000, note = { centerTimestampMs: center, placement: 1 };
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  const swingAt = (y) => Object.freeze(Array.from({ length: 33 }, (_, i) => { const t = center - 176 + i * 11; return Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.2 + (t - center) * 0.01, y, z: 0 }) }); }));
+  const vr = (h) => { const r = sweptSaberContactsFlowTarget(note, h, 180, volume, null, undefined, undefined, undefined, true); return r !== null && "firstContactMs" in r; };
+  assert.ok(vr(swingAt(xrFlowRowY[0])), "VR Flow: a swing at Beat Saber's top-row height hits a top note");
+  assert.ok(!vr(swingAt(2.25)), "VR Flow: a swing at the old top row's upper edge misses the lower Beat Saber row");
+  const cam = (h) => { const r = sweptSaberContactsFlowTarget(note, h, 180, volume); return r !== null && "firstContactMs" in r; };
+  assert.ok(cam(swingAt(2.25)), "webcam Flow keeps the uniform grid (top row at Y 2)");
+  console.log("ok 5ovqk VR Flow Beat Saber rows and ±60°");
+}
+
+// Webcam Flow on the shared collider system (Derrick, Dec 24): the note box's depth is its timing
+// window, so a blade on the hit plane meets it from the window start until the late allowance and
+// never outside it; a blade one cell over still misses.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 };
+  const volume = { scale: 1, depthForward: 1, depthBackward: 0 };
+  const at = (t, x) => Object.freeze([Object.freeze({ t, pose: pose("left_wrist", "flow", { x, y: 1, z: 0 }) })]);
+  const hit = (t, x = 1, late = null) => { const r = sweptSaberContactsFlowTarget(note, at(t, x), 180, volume, late, undefined, undefined, undefined, "webcam"); return r !== null && "firstContactMs" in r; };
+  assert.ok(hit(821) && hit(1179), "webcam: inside ±180 ms hits");
+  assert.ok(!hit(815), "webcam: before the window misses");
+  assert.ok(hit(1900, 1, 2000), "webcam: Play's late allowance still hits");
+  assert.ok(!hit(1000, 3.2), "webcam: a blade a cell away misses");
+  console.log("ok webcam Flow timing-depth note box");
+}
+
+// 5ovqk: VR Flow notes can be cut up to 250 ms early (Derrick cuts a median 125 ms early and missed
+// many at 195-250 ms; Beat Saber lets notes be cut early). Late stays 180 ms; webcam keeps ±180 ms.
+{
+  const center = 1000, note = { centerTimestampMs: center, placement: 5 };
+  const volume = { scale: 0.5, depthForward: 1, depthBackward: 0 };
+  // A blade held on the note's cell centre, at the depth the note box occupies at that moment.
+  const at = (t) => Object.freeze([Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.7, y: xrFlowRowY[1], z: (t - center) * 0.006 + 0.417 }, { orientation: orientation(0, 0, 90) }) })]);
+  const hit = (t, solid) => { const r = sweptSaberContactsFlowTarget(note, at(t), 180, volume, null, undefined, undefined, undefined, solid); return r !== null && "firstContactMs" in r; };
+  assert.ok(hit(760, true), "VR Flow: 240 ms early hits");
+  assert.ok(!hit(745, true), "VR Flow: 255 ms early misses");
+  assert.ok(!hit(1185, true), "VR Flow: late stays 180 ms");
+  const flat = (t) => { const r = sweptSaberContactsFlowTarget(note, Object.freeze([Object.freeze({ t, pose: pose("right_wrist", "flow", { x: 0.7, y: 1, z: 0 }, { orientation: orientation(0, 0, 90) }) })]), 180, volume); return r !== null && "firstContactMs" in r; };
+  assert.ok(flat(830) && !flat(760), "webcam keeps the 180 ms early window");
+  console.log("ok 5ovqk VR Flow 250 ms early window");
 }

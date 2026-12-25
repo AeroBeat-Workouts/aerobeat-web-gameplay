@@ -1,7 +1,7 @@
 // @ts-check
 
 import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose, interpolateResolvedEquipmentPoses } from "@aerobeat/web-contracts";
-import { authoredDirectionCone, flowNoteCellBox } from "./flow-collider-collision.js";
+import { authoredDirectionCone, flowNoteCellBox, xrFlowRowY } from "./flow-collider-collision.js";
 
 /** @typedef {Readonly<Record<string, unknown>>} DataRecord */
 /** @typedef {Readonly<{x:number,y:number}>} Point2 */
@@ -118,10 +118,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     const low = z - halfDepth, high = z + halfDepth;
     if (high < Math.min(cylinder.start.z, cylinder.end.z) - cylinder.radius || low > Math.max(cylinder.start.z, cylinder.end.z) + cylinder.radius) return false;
     // Every plane below repeats this XY reject, so test it once before building them.
-    if (target.x + half < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - half > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
-      target.y + half < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - half > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
+    const rx = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half, ry = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
+    if (target.x + rx < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - rx > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
+      target.y + ry < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - ry > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
-    const face = { x: target.x, y: target.y, halfSize: half };
+    const face = { x: target.x, y: target.y, halfSize: half, halfX: target.halfX, halfY: target.halfY };
     const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
     if (cylinderContactsNoteRectangle(cylinder, face, z)) return true;
     if (startPlane !== z && cylinderContactsNoteRectangle(cylinder, face, startPlane)) return true;
@@ -132,8 +133,11 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     }
     return false;
   }
-  const minX = target.x - half; const maxX = target.x + half;
-  const minY = target.y - half; const maxY = target.y + half;
+  // VR Flow notes use a wider-than-tall face (target.halfX/halfY); otherwise a square of `half`.
+  const halfX = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half;
+  const halfY = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
+  const minX = target.x - halfX; const maxX = target.x + halfX;
+  const minY = target.y - halfY; const maxY = target.y + halfY;
   if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(z) && Number.isFinite(length) && Number.isFinite(radius) && Number.isFinite(radius * radius))) throw new TypeError("boxing_target_geometry_nonfinite");
   // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
   // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
@@ -369,18 +373,36 @@ function flowContactFreeSegments(event, fields) {
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
 const flowBoundsCache = new Map();
 /**
- * VR Flow notes have depth, like VR Boxing targets (aerobeat-web-assembly-zguc4): a wide swing at
- * the edge lanes crosses the note's cell a few cm in front of or behind its zero-thickness plane.
+ * VR Flow note hit box, in cells (one cell = one 0.6 m lane). It matches Beat Saber's arrow-note
+ * "good cut" box, 0.8 m wide x 0.5 m tall x 1.0 m deep with its centre 0.25 m toward the player
+ * (aerobeat-web-assembly-5ovqk; zguc4 first gave the note depth). Derrick cuts a median 0.34 m
+ * nearer his body than the note plane; the reach toward the athlete covers that.
  */
-export const xrFlowNoteHalfDepthWu = 0.35;
-/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfDepth:number}> | null} target VR rules: the note rectangle with depth; null for webcam. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
+/** VR Flow notes can be cut this early (ms before centre) when the timing window is shorter: Derrick cuts a median 125 ms early and missed many at 195-250 ms (5ovqk, Beat Saber lets notes be cut early). */
+export const xrFlowEarlyWindowMs = 250;
+export const xrFlowNoteHitBox = Object.freeze({ halfX: 0.4 / 0.6, halfY: 0.25 / 0.6, halfDepth: 0.5 / 0.6, towardAthlete: 0.25 / 0.6 });
+/**
+ * Webcam Flow note hit box, in cells. Webcam has no real depth (the blade lies on the hit plane), so
+ * the note's depth is its timing window: notes move 0.006 cells/ms, and the box reaches the blade
+ * from the window start (180 ms early by default) until the note's late allowance (Play keeps a
+ * visible note hittable up to 1 s late). It keeps the 1 x 1 cell face (Derrick, Dec 24: one collider
+ * system for VR and webcam).
+ * @param {number} timingWindowMs @param {number} lateMs How long after the beat the note stays hittable.
+ */
+export function webcamFlowNoteHitBox(timingWindowMs, lateMs = timingWindowMs) {
+  const early = timingWindowMs * 0.006, late = lateMs * 0.006;
+  return Object.freeze({ halfX: 0.5, halfY: 0.5, halfDepth: (early + late) / 2, towardAthlete: (early - late) / 2 });
+}
+/** @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number,towardAthlete:number}> | null} target The note box with depth (VR, and webcam's timing-depth box); null for the flat test. @param {unknown} pose @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {number} timingWindowMs @param {number} offsetMs Sample time minus note center (VR only). */
 function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offsetMs) {
   const parts = cachedSaberParts(pose, volume);
   if (volume.scale === 0) return false;
   // VR rules: the real 3D blade against the note rectangle at its moving Z
   // (Beat Saber style). Webcam scoring keeps the flattened XY test below.
   if (target !== null) {
-    const z = offsetMs * 0.006;
+    // Judge z grows toward the athlete (z = (hitPlane - forward) / cell), so the box centre moves +z.
+    const z = offsetMs * 0.006 + target.towardAthlete;
+    if (target.webcam) return parts.some((part) => bladeContactsDepthBox(part, target, z));
     for (let index = 0; index < parts.length; index += 1) if (cylinderContactsNoteRectangle(parts[index], target, z)) return true;
     return false;
   }
@@ -388,6 +410,23 @@ function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offse
   let bounds = flowBoundsCache.get(boundsKey);
   if (!bounds) { if (flowBoundsCache.size > 256) flowBoundsCache.clear(); bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs); flowBoundsCache.set(boundsKey, bounds); }
   return parts.some((capsule) => segmentContactsRectangle(capsule.start, capsule.end, bounds, capsule.radius));
+}
+
+/**
+ * Exact webcam test: clip the blade axis to the note box's depth range (widened by the blade radius),
+ * then test what is left against the note face in XY. Webcam blades lie almost flat, so the slab
+ * sampling used for VR would miss a slightly tilted blade between its planes.
+ * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} part
+ * @param {Readonly<{x:number,y:number,halfX:number,halfY:number,halfDepth:number}>} target @param {number} z Box centre depth.
+ */
+function bladeContactsDepthBox(part, target, z) {
+  const low = z - target.halfDepth - part.radius, high = z + target.halfDepth + part.radius;
+  const dz = part.end.z - part.start.z;
+  let from = 0, to = 1;
+  if (Math.abs(dz) < 1e-12) { if (part.start.z < low || part.start.z > high) return false; }
+  else { const a = (low - part.start.z) / dz, b = (high - part.start.z) / dz; from = Math.max(0, Math.min(a, b)); to = Math.min(1, Math.max(a, b)); if (from > to) return false; }
+  const at = (u) => ({ x: part.start.x + (part.end.x - part.start.x) * u, y: part.start.y + (part.end.y - part.start.y) * u });
+  return segmentContactsRectangle(at(from), at(to), { minX: target.x - target.halfX, maxX: target.x + target.halfX, minY: target.y - target.halfY, maxY: target.y + target.halfY }, part.radius);
 }
 
 /**
@@ -410,15 +449,16 @@ function flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, offse
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
  * @param {(contactMs:number) => boolean} [qualifiesHit] Optional pure time predicate for direction. Initially called only at real contacts; after the first rejected contact, called BEFORE geometry at later samples, including noncontacts. False then skips pose reconstruction/projection. Rejected real contacts still suppress near fallback. Omitted preserves geometry-only selection.
  * @param {(contactMs:number) => void} [onRejectedContact] Observation only: called for a real geometric contact rejected by qualifiesHit, never for qualifier-only prechecks.
- * @param {boolean} [solid3d] VR rules: test the real 3D blade against the note at its moving Z.
+ * @param {boolean | "webcam"} [solid3d] true: VR rules, the real 3D blade against the Beat Saber note box at its moving Z. "webcam": the webcam note box whose depth is its timing window (webcamFlowNoteHitBox). false: the legacy flat test.
  */
 export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, qualifiesHit, onRejectedContact, solid3d = false) {
   if (history.length === 0) return null;
   const center = Number(event.centerTimestampMs);
   // A history outside both the hit window and the near sub-window yields no sample time (exact early exit).
-  if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs)) return null;
-  const box = flowNoteCellBox(event);
-  const windowStart = center - timingWindowMs;
+  const earlyMs = solid3d === true ? Math.max(timingWindowMs, xrFlowEarlyWindowMs) : timingWindowMs;
+  if (sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs, earlyMs)) return null;
+  const box = flowNoteCellBox(event, solid3d === true ? xrFlowRowY : undefined);
+  const windowStart = center - earlyMs;
   const windowEnd = afterWindowMs ?? center + timingWindowMs;
   let hadContact = false;
   // Without a reprojector (VR) each frozen history segment is pure geometry for this note, so a
@@ -431,7 +471,8 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // Samples of remembered contact-free segments are never generated: they can neither contact
   // nor need the direction predicate.
   const times = overlapSampleTimes(history, windowStart, windowEnd, center, ascendingMemo ? memo : null);
-  const target = solid3d ? { x: box.centerX, y: box.centerY, halfDepth: xrFlowNoteHalfDepthWu } : null;
+  const noteBox = solid3d === "webcam" ? webcamFlowNoteHitBox(timingWindowMs, windowEnd - center) : solid3d ? xrFlowNoteHitBox : null;
+  const target = noteBox ? { x: box.centerX, y: box.centerY, halfX: noteBox.halfX, halfY: noteBox.halfY, halfDepth: noteBox.halfDepth, towardAthlete: noteBox.towardAthlete, webcam: solid3d === "webcam" } : null;
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
       const t = times[sample];
@@ -465,17 +506,76 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   const nearEnd = center + quarterWindow;
   const nearMargin = 0.25;
   let firstNearMs = null;
-  const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
-  try {
-    for (let sample = 0; sample < nearTimes.length; sample += 1) {
-      const t = nearTimes[sample];
-      const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
-      const parts = cachedSaberParts(pose, volume);
-      if (volume.scale !== 0 && parts.some((capsule) => saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
-    }
-  } finally { releaseSampleTimes(nearTimes); }
+  // An ascending history wholly outside the sub-window yields no sample time (exact early exit).
+  if (isAscendingHistory(history) && (history[history.length - 1].t < nearStart || history[0].t > nearEnd)) return null;
+  // Without a reprojector (VR) the scan is pure in the note, volume and the history entries
+  // around the sub-window: reuse the last answer while those are unchanged.
+  const settled = !reprojectEquipmentPose && Object.isFrozen(event) && Object.isFrozen(history) && isAscendingHistory(history) ? settledNearRun(history, nearStart, nearEnd) : null;
+  const known = settled === null ? undefined : nearScanCache.get(event);
+  if (settled !== null && known !== undefined && sameNearInputs(known, history, settled, nearStart, nearEnd, volume, solid3d)) firstNearMs = known.firstNearMs;
+  else {
+    const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
+    try {
+      for (let sample = 0; sample < nearTimes.length; sample += 1) {
+        const t = nearTimes[sample];
+        const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
+        const parts = cachedSaberParts(pose, volume);
+        // VR (Derrick, 5ovqk): an Almost is "same cell but collider miss" - the blade passes through
+        // the note's own cell (in the grid plane) without touching its hit box. Webcam keeps the margin.
+        if (volume.scale !== 0 && parts.some((capsule) => solid3d === true ? saberCrossesCell(capsule, box) : saberNearCell(capsule, box, nearMargin))) { firstNearMs = t; break; }
+      }
+    } finally { releaseSampleTimes(nearTimes); }
+    if (settled !== null) rememberNearScan(event, history, settled, nearStart, nearEnd, volume, solid3d, firstNearMs);
+  }
   if (firstNearMs !== null) return Object.freeze({ nearMiss: true, firstNearMs });
   return null;
+}
+
+/** Last settled near-miss scan per note: its inputs (values only, so trimmed history entries are not
+ * retained) and answer. @type {WeakMap<object, NearScan>} */
+const nearScanCache = new WeakMap();
+/** A judged note is never swept again: release its cached scan poses. @param {object} event */
+export function forgetNearScan(event) { nearScanCache.delete(event); }
+/** @typedef {{start:number,end:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:boolean|"webcam",times:number[],poses:ResolvedPose[],firstNearMs:number|null}} NearScan */
+
+/**
+ * The entries [from, to] that fix every sample of the near sub-window, once that window is settled:
+ * `from` is one before the last entry earlier than `start` (the earliest predecessor any sample's
+ * spline reads) and `to` is the first entry later than `end`. Null while either does not exist yet
+ * (the window still touches the oldest or newest end of the history).
+ * @param {ReadonlyArray<Readonly<{t:number}>>} history @param {number} start @param {number} end
+ * @returns {{from:number,to:number} | null}
+ */
+function settledNearRun(history, start, end) {
+  const last = history.length - 1;
+  if (last < 1 || !(history[last].t > end) || !(history[0].t < start)) return null;
+  const from = segmentBefore(history, start) - 1;
+  if (from < 0) return null;
+  let to = from + 1;
+  while (history[to].t <= end) to += 1;
+  return { from, to };
+}
+
+/** @param {NearScan} known @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {{from:number,to:number}} run @param {number} start @param {number} end @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {boolean} solid3d */
+function sameNearInputs(known, history, run, start, end, volume, solid3d) {
+  if (known.start !== start || known.end !== end || known.solid3d !== solid3d || known.scale !== volume.scale || known.depthForward !== volume.depthForward || known.depthBackward !== volume.depthBackward || known.facing !== volume.depthBackwardAthleteFacing || known.hasFacing !== Object.hasOwn(volume, "depthBackwardAthleteFacing")) return false;
+  if (known.times.length !== run.to - run.from + 1) return false;
+  for (let index = 0; index < known.times.length; index += 1) {
+    const entry = history[run.from + index];
+    if (entry.t !== known.times[index] || entry.pose !== known.poses[index]) return false;
+  }
+  return true;
+}
+
+/** @param {object} event @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {{from:number,to:number}} run @param {number} start @param {number} end @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {boolean} solid3d @param {number | null} firstNearMs */
+function rememberNearScan(event, history, run, start, end, volume, solid3d, firstNearMs) {
+  const times = [], poses = [];
+  for (let index = run.from; index <= run.to; index += 1) {
+    // Only immutable poses can be compared by identity.
+    if (!Object.isFrozen(history[index].pose)) return;
+    times.push(history[index].t); poses.push(history[index].pose);
+  }
+  nearScanCache.set(event, { start, end, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, times, poses, firstNearMs });
 }
 
 /**
@@ -501,14 +601,16 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
  * @param {Readonly<{firstContactMs:number,hitDepthHalf:HitDepthHalf}> | null} contact Exact swept hit (not near-miss).
  * @param {number | null} [afterWindowMs]
  * @param {ReprojectEquipmentPose} [reprojectEquipmentPose]
+ * @param {ReadonlyArray<number>} [rowY] VR row heights (xrFlowRowY), as the swept test used.
+ * @param {number} [earlyMs] How early the note could be hit (VR: xrFlowEarlyWindowMs).
  * @returns {number | null}
  */
-export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose) {
+export function internalFlowFirstContactSliceT(event, history, timingWindowMs, volume, contact, afterWindowMs = null, reprojectEquipmentPose, rowY, earlyMs = timingWindowMs) {
   const t = contact?.firstContactMs;
   if (!Number.isFinite(t) || !history.length || contact?.hitDepthHalf !== (t < Number(event.centerTimestampMs) ? "front" : "back")) return null;
-  const box = flowNoteCellBox(event);
+  const box = flowNoteCellBox(event, rowY);
   const center = Number(event.centerTimestampMs);
-  if (t < center - timingWindowMs || t > (afterWindowMs ?? center + timingWindowMs)) return null;
+  if (t < center - earlyMs || t > (afterWindowMs ?? center + timingWindowMs)) return null;
   const bounds = resolveTargetColliderBounds("flow", { x: box.centerX, y: box.centerY }, { x: box.halfX, y: box.halfY }, timingWindowMs);
   const capsule = resolveSaberColliderParts(resolvePoseAt(history, t, reprojectEquipmentPose), volume).find((part) => segmentContactsRectangle(part.start, part.end, bounds, part.radius));
   if (volume.scale === 0 || !capsule) return null;
@@ -537,6 +639,11 @@ export function internalFlowFirstContactSliceT(event, history, timingWindowMs, v
   const projection = ((locus.x - box.centerX) * direction.x + (locus.y - box.centerY) * direction.y) / (2 * halfExtent);
   const sliceT = Math.max(0.15, Math.min(0.85, 0.5 + projection));
   return Number.isFinite(sliceT) ? sliceT : null;
+}
+
+/** VR Almost: any point of the blade axis lies inside the note's cell in the grid plane (XY). @param {Readonly<{start:{x:number,y:number},end:{x:number,y:number}}>} capsule @param {Readonly<{centerX:number,centerY:number,halfX:number,halfY:number}>} box */
+function saberCrossesCell(capsule, box) {
+  return segmentContactsRectangle(capsule.start, capsule.end, { minX: box.centerX - box.halfX, maxX: box.centerX + box.halfX, minY: box.centerY - box.halfY, maxY: box.centerY + box.halfY }, 0);
 }
 
 /**
@@ -874,13 +981,14 @@ function releaseSampleTimes(times) { if (freeSampleTimes.length < 8) freeSampleT
  * @param {number} center
  * @param {number} timingWindowMs
  * @param {number | null} [afterWindowMs]
+ * @param {number} [earlyMs] How early the note can be hit (VR Flow: xrFlowEarlyWindowMs); defaults to the timing window.
  */
-export function sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null) {
+export function sweptFlowWindowMissesHistory(history, center, timingWindowMs, afterWindowMs = null, earlyMs = timingWindowMs) {
   if (history.length === 0) return true;
   if (!isAscendingHistory(history)) return false;
   const first = history[0].t, last = history[history.length - 1].t;
   const outside = (start, end) => end < first || start > last;
-  return outside(center - timingWindowMs, afterWindowMs ?? center + timingWindowMs) && outside(center - timingWindowMs * 0.25, center + timingWindowMs * 0.25);
+  return outside(center - earlyMs, afterWindowMs ?? center + timingWindowMs) && outside(center - timingWindowMs * 0.25, center + timingWindowMs * 0.25);
 }
 
 /**

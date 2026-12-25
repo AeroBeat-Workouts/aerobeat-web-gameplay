@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createAeroGameplaySessionCoordinator, defaultFlowColliderSettings, defaultBoxingColliderSettings, boxingColliderTargetCenter } from "../src/index.js";
+import { createAeroGameplaySessionCoordinator, defaultFlowColliderSettings, defaultBoxingColliderSettings, boxingColliderTargetCenter, xrFlowRowY } from "../src/index.js";
 
 const GOLDEN = new URL("../fixtures/frame-work-golden-v1.json", import.meta.url);
 const HASH = "a".repeat(64);
@@ -28,7 +28,8 @@ const mul = (a, b) => ({ x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, y: a.
 const unit = (q) => { const l = Math.hypot(q.x, q.y, q.z, q.w); return { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l }; };
 
 const DIRS = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0], "up-left": [-Math.SQRT1_2, Math.SQRT1_2], "up-right": [Math.SQRT1_2, Math.SQRT1_2], "down-left": [-Math.SQRT1_2, -Math.SQRT1_2], "down-right": [Math.SQRT1_2, -Math.SQRT1_2] };
-const cellXY = (placement) => [placement % 4, 2 - Math.floor(placement / 4)];
+// VR Flow aims at the Beat Saber row heights the VR judge uses (5ovqk).
+const cellXY = (placement, xr = false) => [placement % 4, xr ? xrFlowRowY[Math.floor(placement / 4)] : 2 - Math.floor(placement / 4)];
 const REST = { left: [-0.7, 0.4, 0.4], right: [3.7, 0.4, 0.4] };
 
 /** Piecewise-linear hand path through sorted keyframes [t, x, y, z]. */
@@ -56,14 +57,14 @@ function flowChart(seed, { durationMs = 20000, startMs = 1500, stepMs = 125, xr 
     const hand = n % 2 ? "right" : "left";
     if (n % 11 === 7) {
       // Bomb: about half are touched by this hand's wrist, the rest avoided.
-      const placement = [0, 3, 8, 11, 1, 2][n % 6], [bx, by] = cellXY(placement);
+      const placement = [0, 3, 8, 11, 1, 2][n % 6], [bx, by] = cellXY(placement, xr);
       events.push({ eventId: `b${n}`, centerTimestampMs: center, type: "bomb", placement });
       if (rnd() < 0.5) keys[hand].push([center - 70, ...REST[hand]], [center - 10, bx, by, 0.2], [center + 10, bx, by, 0.2], [center + 70, ...REST[hand]]);
       continue;
     }
     const placement = [4, 5, 6, 7, 1, 2, 9, 10][Math.floor(rnd() * 8)], direction = dirNames[Math.floor(rnd() * dirNames.length)];
     events.push({ eventId: `n${n}`, centerTimestampMs: center, type: "note", hand, placement, direction });
-    const [cx, cy] = cellXY(placement), [dx, dy] = DIRS[direction], z = xr ? 0.1 : 0;
+    const [cx, cy] = cellXY(placement, xr), [dx, dy] = DIRS[direction], z = xr ? 0.1 : 0;
     const from = [cx - dx * 0.9, cy - dy * 0.9, z], to = [cx + dx * 0.9, cy + dy * 0.9, z];
     if (absent[hand]) { absent[hand] = false; continue; }
     const roll = rnd();
@@ -212,7 +213,7 @@ if (only !== "guard") {
     return { name: scenario.name, ticks, ...summary, sha256: hash.digest("hex") };
   });
   if (write) {
-    writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/frame-work-golden", version: 1, note: "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth scoring change (aerobeat-web-assembly-zguc4). Do not regenerate to make a perf change pass.", results }, null, 1)}\n`);
+    writeFileSync(GOLDEN, `${JSON.stringify({ schema: "aerobeat/frame-work-golden", version: 1, note: "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) and the webcam Boxing depth box (z0sc2), the 250 ms VR Flow early window, the 200 ms VR punch look-back scoring changes. Do not regenerate to make a perf change pass.", results }, null, 1)}\n`);
     for (const r of results) console.log(JSON.stringify(r));
   } else {
     const golden = JSON.parse(readFileSync(GOLDEN, "utf8"));

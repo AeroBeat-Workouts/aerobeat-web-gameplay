@@ -182,10 +182,11 @@ for (const projected of [false, true]) {
 
 // Boxing ignores art rotation by contract, but uses the same spline anchors.
 // The fast preceding secant bends the [800,1200] segment into the cell while
-// its moving Z is eligible. Without that older point, linear anchors miss.
+// its moving Z is eligible. Without that older point, linear anchors miss: they cross after the
+// 80 ms window closes (the deep webcam target spans the window, z0sc2).
 for (const withPredecessor of [false, true]) {
   let calls = 0;
-  const coordinator = playing("boxing", { reprojectEquipmentPose: (pose) => { calls++; return pose; } }, { boxingColliderSettings: { ...defaultBoxingColliderSettings, colliderDepthForward: 1, colliderDepthBackward: 0 } });
+  const coordinator = playing("boxing", { reprojectEquipmentPose: (pose) => { calls++; return pose; } }, { boxingColliderSettings: { ...defaultBoxingColliderSettings, colliderDepthForward: 1, colliderDepthBackward: 0, timingWindowMs: 80 } });
   if (withPredecessor) deliver(coordinator, "boxing", 790, 790, [3.4, 1]);
   deliver(coordinator, "boxing", 800, 800, [2.8, 1]);
   deliver(coordinator, "boxing", 1200, 1200, [1.5, 1]);
