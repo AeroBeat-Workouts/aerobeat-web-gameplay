@@ -369,7 +369,7 @@ for (const armed of [false, true]) {
   const beat = (eventId, centerTimestampMs, type, extra = {}) => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: "variant", chartId: "chart-variant", centerTimestampMs, sourceEventIds: [`source-${eventId}`], type, ...extra });
   const wall = (/** @type {string} */ eventId, /** @type {number} */ start) => beat(eventId, start, "obstacle", { intervalStartTimestampMs: start, intervalEndTimestampMs: start + 400, sourceGeometry: { schema: "aerobeat/obstacle_source_geometry", version: 1, coordinateSpace: "beatsaber_v3_obstacle_rect", kind: "v3_rect", x: 1, y: 0, width: 1, height: 3 }, gameplayGeometry: { schema: "aerobeat/obstacle_gameplay_geometry", version: 1, coordinateSpace: "aerobeat_top_left_grid", x: 1, y: 0, width: 1, height: 3 }, gridMask: [1, 5, 9] });
   const note = (/** @type {string} */ eventId, /** @type {number} */ centre) => beat(eventId, centre, "note", { hand: "left", placement: 5 });
-  coordinator.configureContent({ ...config([]), selectedVariant: flowVariant, resolvedEvents: [beat("bomb", 35_000, "bomb", { placement: 5 }), wall("wall", 36_000), note("near", 38_000), note("first", 40_000), wall("inside-grace", 40_400), wall("after-wall", 42_000)] });
+  coordinator.configureContent({ ...config([]), selectedVariant: flowVariant, resolvedEvents: [beat("bomb", 35_000, "bomb", { placement: 5 }), wall("wall", 36_000), beat("arc", 37_000, "arc", { hand: "left", intervalStartTimestampMs: 37_000, intervalEndTimestampMs: 37_200, startPlacement: 5, endPlacement: 6 }), note("near", 38_000), note("first", 40_000), wall("inside-grace", 40_400), wall("after-wall", 42_000)] });
   coordinator.setLiveEntry(true);
   coordinator.setJoinWarmup(armed);
   const configIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: HASH };
@@ -394,6 +394,8 @@ for (const armed of [false, true]) {
   }
   if (!armed) {
     assert.equal(contacted, true, "control: the wall is touched");
+    for (let songMs = 36_800; songMs <= 37_300; songMs += 100) frame(songMs, [-0.4, 1], [3, 2]);
+    assert.deepEqual(results(coordinator).filter(([eventId]) => eventId === "arc"), [["arc", "ignored"]], "control: a passing arc is recorded as ignored");
     assert.deepEqual(coordinator.getHazardOutcomes().map((entry) => [entry.kind, entry.result]), [["bomb", "contact"], ["wall", "contact"]], "control: bomb and wall contact");
     assert.equal(coordinator.getScorePartitions()[0].bombContacts, 1);
     assert.equal(coordinator.getScorePartitions()[0].obstacleContacts, 1);

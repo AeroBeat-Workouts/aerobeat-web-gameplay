@@ -2790,8 +2790,9 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   /** @param {DataRecord} event @param {"hit" | "miss" | "ignored"} result @param {readonly string[]} diagnostics @param {AeroGameplayEvidenceSnapshot | null} evidence @param {boolean} shadow @param {number | null} evidenceTimelineMs @param {"front" | "back" | null} [hitDepthHalf] */
   function recordJudgementAt(event, result, diagnostics, evidence, shadow, evidenceTimelineMs, hitDepthHalf = null) {
     if (joinWarmup && !shadow) {
-      // Every miss path (expiry, near_timing, action_consumed, blocked_overlap) arrives here as "miss".
-      if (result === "miss") {
+      // Every miss path (expiry, near_timing, action_consumed, blocked_overlap) arrives here as "miss";
+      // a passing arc or burst arrives as "ignored".
+      if (result === "miss" || result === "ignored") {
         const eventId = String(event.eventId);
         visualTestExcludedEventIds.add(eventId); pendingFlowNearIds.delete(eventId); rejectedFlowDirectionIds.delete(eventId);
         return;
