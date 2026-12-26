@@ -80,6 +80,35 @@ function send(c, mode, wallMs, songMs, nose, measuredMs = wallMs, frameId = `f-$
   c.advance({ timestampMs: wallMs, clock: clock(songMs, true), input: input(sample), equipmentPoses: equipmentPoses(mode, sample) });
 }
 
+/** Advance one frame with a prebuilt evidence object (lets a test republish the same evidence). */
+function advanceWith(c, mode, wallMs, songMs, sample) {
+  c.advance({ timestampMs: wallMs, clock: clock(songMs, true), input: input(sample), equipmentPoses: equipmentPoses(mode, sample) });
+}
+
+/** Frozen evidence: re-publishes one held measured frame under a per-tick frozenTickId. */
+function frozenEvidence(heldFrameId, heldMeasuredMs, tick, nose) {
+  return { ...evidence(heldFrameId, heldMeasuredMs, nose), provenance: "frozen", frozenTickId: tick };
+}
+
+function expectHeld(c, sinceMs, label) {
+  assert.deepEqual(c.getSnapshot().hazardContact, { active: true, sinceMs, releasedAtMs: null }, `${label}: contact held, no release`);
+}
+
+const outcomesOf = (c, mode) => mode === "flow" ? c.getHazardOutcomes().filter((outcome) => outcome.kind === "wall") : c.getObstacleOutcomes();
+
+/** Leave the wall at `exitSongMs`, run past the 1600 end, and expect exactly one contact episode. */
+function expectSingleEpisode(c, mode, sinceMs, exitSongMs, label) {
+  send(c, mode, exitSongMs, exitSongMs, OUTSIDE);
+  const released = c.getSnapshot().hazardContact;
+  assert.equal(released.active, false, `${mode} ${label}: leaving the wall releases contact`);
+  assert.equal(released.sinceMs, sinceMs, `${mode} ${label}: release keeps the single episode entry`);
+  for (let ms = exitSongMs + 40; ms <= 1680; ms += 40) send(c, mode, ms, ms, OUTSIDE);
+  const outcomes = outcomesOf(c, mode);
+  assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.result]), [[`${mode}-wall`, "contact"]], `${mode} ${label}: one contact outcome`);
+  assert.equal(outcomes[0].firstContactTimelinePositionMs, sinceMs, `${mode} ${label}: first contact is the single entry`);
+  if (mode === "flow") assert.equal(c.getScorePartitions()[0].obstacleContacts, 1, `flow ${label}: exactly one contact episode counted`);
+}
+
 const OUTSIDE = Object.freeze([2.5, 1]); // right of both walls
 const INSIDE = { flow: Object.freeze([1, 1]), boxing: Object.freeze([0, 1.5]) };
 const events = (mode, start, end) => mode === "flow" ? [obstacleEvent(mode, `${mode}-wall`, start, end)] : [obstacleEvent(mode, `${mode}-wall`, start, end), keeperPunch()];
@@ -161,6 +190,73 @@ for (const mode of /** @type {const} */ (["flow", "boxing"])) {
     send(c, mode, 1060, 1000, INSIDE[mode]);
     assert.equal(c.getSnapshot().session.state, "paused_manual", `${mode} clock rollback: session pauses`);
     assert.equal(c.getSnapshot().hazardContact.active, false, `${mode} clock rollback: contact released`);
+  }
+
+  // --- 3a. Hold, then the SAME evidence is republished on the next frame ---
+  // Pre-fix the hold kept the stale pre-hold baseline, so the republish failed the
+  // identical-repeat check against it and released contact.
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE);
+    send(c, mode, 1040, 1040, INSIDE[mode]);
+    const sinceMs = c.getSnapshot().hazardContact.sinceMs;
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} republish: active after entry`);
+    const held = evidence("republished", 1060, INSIDE[mode]);
+    advanceWith(c, mode, 1060, 1040, held); // hold: newer measurement, song clock unmoved
+    expectHeld(c, sinceMs, `${mode} republish: hold frame`);
+    advanceWith(c, mode, 1080, 1080, held); // republish of the held evidence
+    expectHeld(c, sinceMs, `${mode} republish: republished frame`);
+    send(c, mode, 1100, 1120, INSIDE[mode]);
+    expectHeld(c, sinceMs, `${mode} republish: next advancing frame`);
+    expectSingleEpisode(c, mode, sinceMs, 1140, "republish");
+  }
+
+  // --- 3b. Frozen evidence with increasing ticks while the song time repeats every other frame ---
+  // Frozen samples score at age 0, so a new tick on an unmoved clock is a zero-length segment;
+  // pre-fix it clipped nothing and the occupied wall pushed an exit.
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE);
+    send(c, mode, 1040, 1040, INSIDE[mode], 1040, "frozen-source");
+    const sinceMs = c.getSnapshot().hazardContact.sinceMs;
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} frozen: active after entry`);
+    for (let tick = 1; tick <= 12; tick += 1) {
+      const wallMs = 1040 + 20 * tick, songMs = 1040 + 40 * Math.floor(tick / 2);
+      advanceWith(c, mode, wallMs, songMs, frozenEvidence("frozen-source", 1040, tick, INSIDE[mode]));
+      expectHeld(c, sinceMs, `${mode} frozen: tick ${tick} (song ${songMs})`);
+    }
+    // The held nose leaves the wall on the next frozen tick (song 1320): an analytic exit crossing.
+    // (A measured frame after this long freeze would be >150 ms from the held measurement and sever
+    // the episode by the existing sample-gap rule, so the exit happens inside the freeze.)
+    advanceWith(c, mode, 1300, 1320, frozenEvidence("frozen-source", 1040, 13, OUTSIDE));
+    const exited = c.getSnapshot().hazardContact;
+    assert.equal(exited.active, false, `${mode} frozen: held nose leaving the wall releases contact`);
+    assert.equal(exited.sinceMs, sinceMs, `${mode} frozen: release keeps the single episode entry`);
+    assert.ok(exited.releasedAtMs > 1280 && exited.releasedAtMs < 1320, `${mode} frozen: released at the exit crossing (${exited.releasedAtMs})`);
+    expectSingleEpisode(c, mode, sinceMs, 1360, "frozen");
+  }
+
+  // --- 3c. The obstacle interval end is crossed during a held frame ---
+  // The held sample's song time repeats (an older-aged newer measurement) while the session
+  // clock passes the wall end; the wall finalizes on the next advancing frame, exactly once.
+  {
+    const c = ready(mode, events(mode, 900, 1100));
+    send(c, mode, 1040, 1040, OUTSIDE);
+    send(c, mode, 1080, 1080, INSIDE[mode]);
+    const sinceMs = c.getSnapshot().hazardContact.sinceMs;
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} end-in-hold: active after entry`);
+    // Clock 1110 is past the 1100 end; measured 1090 at wall 1120 is 30 ms old -> sample song 1080 (held).
+    send(c, mode, 1120, 1110, INSIDE[mode], 1090);
+    expectHeld(c, sinceMs, `${mode} end-in-hold: held frame past the interval end`);
+    assert.equal(outcomesOf(c, mode).length, 0, `${mode} end-in-hold: nothing finalizes on the held frame`);
+    send(c, mode, 1140, 1140, INSIDE[mode]);
+    const outcomes = outcomesOf(c, mode);
+    assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.result]), [[`${mode}-wall`, "contact"]], `${mode} end-in-hold: exactly one contact outcome on the next frame`);
+    assert.equal(outcomes[0].firstContactTimelinePositionMs, sinceMs, `${mode} end-in-hold: first contact is the single entry`);
+    assert.equal(c.getSnapshot().hazardContact.active, false, `${mode} end-in-hold: contact releases when the wall finalizes`);
+    send(c, mode, 1180, 1180, OUTSIDE);
+    assert.equal(outcomesOf(c, mode).length, 1, `${mode} end-in-hold: no duplicate outcome on later frames`);
+    if (mode === "flow") assert.equal(c.getScorePartitions()[0].obstacleContacts, 1, "flow end-in-hold: one contact episode counted");
   }
 }
 

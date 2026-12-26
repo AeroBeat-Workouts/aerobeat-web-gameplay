@@ -1823,10 +1823,20 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeObstacles(obstacles);
         return;
       }
+      /* 69p6x: frozen evidence has age 0, so a newer frozenTickId on an unmoved song clock is a
+         zero-length segment (no clip, so an occupied obstacle would exit). Hold instead: keep
+         occupancy and contact, and adopt this tick as the baseline. */
+      if (prior !== null && sample.songTimeMs === prior.songTimeMs) {
+        previousNoseSample = sample;
+        return;
+      }
     } else if (prior !== null && sample.songTimeMs === prior.songTimeMs && sample.measurementTimestampMs > prior.measurementTimestampMs) {
       /* 69p6x: a newer measurement at the SAME song time (the song clock did not move this
-         frame) is a hold, not a rollback: keep occupancy and contact, evaluate nothing, and keep
-         the prior sample as the baseline so the next advancing frame covers the whole interval. */
+         frame) is a hold, not a rollback: keep occupancy and contact and evaluate nothing. Adopt
+         this sample as the baseline so a republish of this same evidence matches the
+         identical-repeat check (a stale baseline would release); the zero-length prior->sample
+         segment carries no song time, so the next advancing frame still covers the interval. */
+      previousNoseSample = sample;
       return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
@@ -1929,10 +1939,20 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeBoxingObstacles(obstacles);
         return;
       }
+      /* 69p6x: frozen evidence has age 0, so a newer frozenTickId on an unmoved song clock is a
+         zero-length segment (no clip, so an occupied obstacle would exit). Hold instead: keep
+         occupancy and contact, and adopt this tick as the baseline. */
+      if (prior !== null && sample.songTimeMs === prior.songTimeMs) {
+        previousNoseSample = sample;
+        return;
+      }
     } else if (prior !== null && sample.songTimeMs === prior.songTimeMs && sample.measurementTimestampMs > prior.measurementTimestampMs) {
       /* 69p6x: a newer measurement at the SAME song time (the song clock did not move this
-         frame) is a hold, not a rollback: keep occupancy and contact, evaluate nothing, and keep
-         the prior sample as the baseline so the next advancing frame covers the whole interval. */
+         frame) is a hold, not a rollback: keep occupancy and contact and evaluate nothing. Adopt
+         this sample as the baseline so a republish of this same evidence matches the
+         identical-repeat check (a stale baseline would release); the zero-length prior->sample
+         segment carries no song time, so the next advancing frame still covers the interval. */
+      previousNoseSample = sample;
       return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
