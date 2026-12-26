@@ -459,12 +459,20 @@ for (const mode of ["flow", "boxing"]) for (const how of ["pause", "tracking", "
   advance(6_100, true, flow ? sample("at-6_100") : {});
   assert.deepEqual(results(coordinator), [["opening", "miss"]], "notes count from the first start");
   if (how === "pause") { coordinator.pause((wall += 100)); assert.equal(coordinator.resume((wall += 100)).accepted, true); }
-  else {
+  else if (how === "recalibration") {
     advance(6_100, false, { input: input(null, { paused: true, fresh: true }) });
     assert.equal(snap(coordinator).session.state, "paused_tracking");
-    if (how === "recalibration") assert.deepEqual(coordinator.resume((wall += 100)), { accepted: false, reason: "calibration_required" });
+    // Upstream is no longer asking for a fresh calibration but is not ready yet: Resume drops to calibrating.
+    advance(6_100, false, { input: { ...input(null), calibration: { calibrationId: "cal-1", readiness: "calibration_required" } } });
+    assert.deepEqual(coordinator.resume((wall += 100)), { accepted: false, reason: "calibration_required" });
+    assert.equal(snap(coordinator).session.state, "calibrating");
     advance(6_100, false, { input: input(null) });
-    if (snap(coordinator).session.state === "calibrating") assert.equal(coordinator.requestStart((wall += 100)).accepted, true);
+    assert.equal(snap(coordinator).session.state, "calibrating", "recalibration waits for a start request");
+    assert.equal(coordinator.requestStart((wall += 100)).accepted, true);
+  } else {
+    advance(6_100, false, { input: input(null, { paused: true, fresh: true }) });
+    assert.equal(snap(coordinator).session.state, "paused_tracking");
+    advance(6_100, false, { input: input(null) });
   }
   assert.equal(snap(coordinator).session.state, "countdown", `${label} counts down`);
   assert.equal(snap(coordinator).warmup.armed, true, "translucent during the count");
@@ -494,6 +502,32 @@ for (const mode of ["flow", "boxing"]) for (const how of ["pause", "tracking", "
   advance(52_000, true, flow ? sample("at-52_000") : {});
   assert.deepEqual(results(coordinator).at(-1), ["later", "miss"], "misses count again after the hit");
   assert.equal("live" in snap(coordinator), false);
+}
+
+// Score and combo built before a pause carry through the resume warm-up.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "resume-combo" });
+  coordinator.configureContent(config([hook("one", 5_000), hook("two", 6_000), hook("three", 7_000), hook("passed", 12_000), hook("after", 15_000)]));
+  let wall = 0;
+  /** @param {number} songMs @param {boolean} playing @param {readonly string[]} [actions] */
+  const advance = (songMs, playing, actions = []) => coordinator.advance({ timestampMs: (wall += 100), clock: clock(songMs, playing), input: input(evidence(`combo-${wall}`, wall, actions)) });
+  advance(0, false);
+  assert.equal(coordinator.requestStart((wall += 100)).accepted, true);
+  while (snap(coordinator).session.state === "countdown") advance(0, false);
+  for (const songMs of [5_000, 6_000, 7_000]) advance(songMs, true, ["hook_left"]);
+  const before = { ...coordinator.getScorePartitions()[0] };
+  assert.deepEqual([before.hits, before.combo, before.misses], [3, 3, 0]);
+  assert.ok(before.score > 0);
+  coordinator.pause((wall += 100));
+  assert.equal(coordinator.resume((wall += 100)).accepted, true);
+  while (snap(coordinator).session.state === "countdown") advance(7_000, false);
+  advance(13_000, true); // "passed" goes by during the warm-up
+  const warming = coordinator.getScorePartitions()[0];
+  assert.deepEqual([warming.score, warming.combo, warming.maxCombo, warming.misses], [before.score, 3, before.maxCombo, 0]);
+  advance(15_000, true, ["hook_left"]);
+  const after = coordinator.getScorePartitions()[0];
+  assert.deepEqual([after.hits, after.combo, after.maxCombo, after.misses], [4, 4, 4, 0]);
+  assert.ok(after.score > before.score);
 }
 
 console.log("Live entry: ghost preview, song-time 3-2-1, goLive without reset, go+500 ms exclusion, join start/middle/late, pause and tracking re-entry, join warm-up (no misses or hazards before the first hit), regular-play resume warm-up, and unchanged normal countdown passed.");

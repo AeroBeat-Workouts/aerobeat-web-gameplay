@@ -941,6 +941,10 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   /** Notes that pass are not judged and hazards do nothing until the next hit. */
   function armWarmup() {
+    // A wall already hit is finalized now: once warm-up hazards are excluded it would never
+    // reach its interval end, and Results would miss a contact the score already counts.
+    const touched = [...obstacleStates].filter(([, tracker]) => tracker.contact.length > 0).map(([eventId]) => eventId);
+    if (touched.length) (isBoxingColliderRuleset(variant?.rulesetId) ? finalizeBoxingObstacles : finalizeObstacles)(runEvents().filter((event) => touched.includes(String(event.eventId))), true);
     joinWarmup = true;
     // A contact already in flight must not stay published once hazards are off.
     previousNoseSample = null; occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null;
@@ -2112,11 +2116,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
    * on the same tick in both cases, exactly like
    * evaluateFlowObstacles' trailing `finalizeObstacles`. The L-B2/L-B3
    * release wiring (releasedAtMs set, sinceMs retained) is unchanged.
-   * @param {readonly DataRecord[]} obstacles
+   * @param {readonly DataRecord[]} obstacles @param {boolean} [beforeEnd] Finalize even if the interval is still running.
    */
-  function finalizeBoxingObstacles(obstacles) {
+  function finalizeBoxingObstacles(obstacles, beforeEnd = false) {
     for (const obstacle of obstacles) {
-      if (timelinePositionMs < Number(obstacle.intervalEndTimestampMs)) continue;
+      if (!beforeEnd && timelinePositionMs < Number(obstacle.intervalEndTimestampMs)) continue;
       const eventId = String(obstacle.eventId);
       const tracker = obstacleStates.get(eventId) ?? { coverage: Object.freeze([]), contact: Object.freeze([]), firstContactTimelinePositionMs: null, contactEpisodeId: null, evidenceFrameId: null, calibrationId: null, consequenceApplied: false };
       const result = tracker.contact.length > 0 ? "contact" : coversInterval(tracker.coverage, Number(obstacle.intervalStartTimestampMs), Number(obstacle.intervalEndTimestampMs)) ? "avoided" : "unevaluated_tracking";
@@ -2186,10 +2190,10 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     commitPartition(next);
   }
 
-  /** @param {readonly DataRecord[]} obstacles */
-  function finalizeObstacles(obstacles) {
+  /** @param {readonly DataRecord[]} obstacles @param {boolean} [beforeEnd] Finalize even if the interval is still running. */
+  function finalizeObstacles(obstacles, beforeEnd = false) {
     for (const obstacle of obstacles) {
-      if (timelinePositionMs < Number(obstacle.intervalEndTimestampMs)) continue;
+      if (!beforeEnd && timelinePositionMs < Number(obstacle.intervalEndTimestampMs)) continue;
       const eventId = String(obstacle.eventId); const tracker = obstacleStates.get(eventId) ?? { coverage: [], contact: [], firstContactTimelinePositionMs: null, contactEpisodeId: null, evidenceFrameId: null, calibrationId: null, consequenceApplied: false };
       const result = tracker.contact.length > 0 ? "contact" : coversInterval(tracker.coverage, Number(obstacle.intervalStartTimestampMs), Number(obstacle.intervalEndTimestampMs)) ? "avoided" : "unevaluated_tracking";
       const contactDurationMs = tracker.contact.reduce((total, interval) => total + interval.endMs - interval.startMs, 0);

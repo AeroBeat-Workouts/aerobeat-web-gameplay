@@ -315,4 +315,35 @@ for (const mode of /** @type {const} */ (["flow", "boxing"])) {
   }
 }
 
+// yfwdz: a resume warm-up excludes hazards, so a wall already hit is finalized as it arms. The contact
+// is recorded exactly once and matches the score partition, for pause and for tracking loss.
+for (const mode of ["flow", "boxing"]) for (const how of ["pause", "tracking"]) {
+  const label = `${mode} warm-up after ${how}`;
+  const c = ready(mode, [obstacleEvent(mode, `${mode}-wall`, 1000, 1600), obstacleEvent(mode, `${mode}-untouched`, 2000, 2400), ...(mode === "boxing" ? [keeperPunch()] : [])]);
+  const INSIDE = mode === "flow" ? [1, 1] : [0, 1];
+  for (let ms = 960; ms <= 1200; ms += 40) send(c, mode, ms, ms, ms < 1080 ? OUTSIDE : INSIDE);
+  assert.equal(c.getSnapshot().hazardContact.active, true, `${label}: the wall is hit`);
+  assert.deepEqual(outcomesOf(c, mode), [], `${label}: the wall has not ended`);
+  if (how === "pause") { c.pause(1210); assert.equal(c.resume(1220).accepted, true); }
+  else {
+    c.advance({ timestampMs: 1210, clock: clock(1200, false), input: { ...input(null), tracking: { gameplayPaused: true, freshCalibrationRequired: true } } });
+    assert.equal(c.getSnapshot().session.state, "paused_tracking", label);
+    c.advance({ timestampMs: 1220, clock: clock(1200, false), input: input(null) });
+  }
+  assert.equal(c.getSnapshot().session.state, "countdown", label);
+  assert.equal(c.getSnapshot().warmup.armed, true, label);
+  const recorded = () => outcomesOf(c, mode).map((outcome) => [outcome.eventId, outcome.result]);
+  assert.deepEqual(recorded(), [[`${mode}-wall`, "contact"]], `${label}: recorded as the warm-up arms`);
+  assert.deepEqual((mode === "flow" ? c.getSnapshot().hazardOutcomes : c.getSnapshot().obstacleOutcomes).map((outcome) => outcome.eventId), [`${mode}-wall`], `${label}: published`);
+  for (let ms = 1230; c.getSnapshot().session.state === "countdown"; ms += 2) c.advance({ timestampMs: ms, clock: clock(1200, false) });
+  c.setJoinWarmup(false); // hazards are live again: the finalized wall must not count a second time
+  for (let ms = 1300; ms <= 1680; ms += 40) send(c, mode, ms, ms, INSIDE);
+  assert.deepEqual(recorded(), [[`${mode}-wall`, "contact"]], `${label}: no duplicate after the warm-up`);
+  if (mode === "flow") {
+    const partition = c.getScorePartitions()[0];
+    assert.deepEqual([partition.obstacleContacts, partition.combo], [1, 0], `${label}: partition matches the outcome`);
+    assert.equal(outcomesOf(c, mode)[0].consequenceApplied, true, label);
+  }
+}
+
 console.log("Hazard contact holds through a repeated song time; true rollbacks still release (Flow + Boxing).");
