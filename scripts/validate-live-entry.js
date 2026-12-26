@@ -360,17 +360,18 @@ const results = (coordinator) => coordinator.getJudgements().map((entry) => [ent
 }
 
 // Flow colliders: bombs and walls do not exist during the warm-up, and a near miss does not end it.
-{
-  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "warmup-hazards" });
+// The unarmed control runs the same inputs and DOES make contact, so the armed checks cannot pass for nothing.
+for (const armed of [false, true]) {
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: `warmup-hazards-${armed}` });
   const at = station(30_000);
   const flowVariant = { ...variant(), mode: "flow", rulesetId: "flow_colliders_v1", recipeId: null, localOnly: true };
   /** @param {string} eventId @param {number} centerTimestampMs @param {string} type @param {object} [extra] */
   const beat = (eventId, centerTimestampMs, type, extra = {}) => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: "variant", chartId: "chart-variant", centerTimestampMs, sourceEventIds: [`source-${eventId}`], type, ...extra });
   const wall = (/** @type {string} */ eventId, /** @type {number} */ start) => beat(eventId, start, "obstacle", { intervalStartTimestampMs: start, intervalEndTimestampMs: start + 400, sourceGeometry: { schema: "aerobeat/obstacle_source_geometry", version: 1, coordinateSpace: "beatsaber_v3_obstacle_rect", kind: "v3_rect", x: 1, y: 0, width: 1, height: 3 }, gameplayGeometry: { schema: "aerobeat/obstacle_gameplay_geometry", version: 1, coordinateSpace: "aerobeat_top_left_grid", x: 1, y: 0, width: 1, height: 3 }, gridMask: [1, 5, 9] });
   const note = (/** @type {string} */ eventId, /** @type {number} */ centre) => beat(eventId, centre, "note", { hand: "left", placement: 5 });
-  coordinator.configureContent({ ...config([]), selectedVariant: flowVariant, resolvedEvents: [beat("bomb", 35_000, "bomb", { placement: 5 }), wall("wall", 36_000), note("near", 38_000), note("first", 40_000), wall("after-wall", 42_000)] });
+  coordinator.configureContent({ ...config([]), selectedVariant: flowVariant, resolvedEvents: [beat("bomb", 35_000, "bomb", { placement: 5 }), wall("wall", 36_000), note("near", 38_000), note("first", 40_000), wall("inside-grace", 40_400), wall("after-wall", 42_000)] });
   coordinator.setLiveEntry(true);
-  coordinator.setJoinWarmup(true);
+  coordinator.setJoinWarmup(armed);
   const configIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: HASH };
   /** @param {number} songMs @param {readonly [number, number]} left @param {readonly [number, number]} nose */
   const frame = (songMs, left, nose) => {
@@ -385,10 +386,18 @@ const results = (coordinator) => coordinator.getJudgements().map((entry) => [ent
   coordinator.goLive(33_000);
   frame(33_000, [-0.4, 1], [3, 2]);
   // The wrist sits on the bomb and the head inside the wall column.
+  let contacted = false;
   for (let songMs = 34_700; songMs <= 36_700; songMs += 100) {
     const s = frame(songMs, songMs <= 35_300 ? [1, 1] : [-0.4, 1], [1, 2]);
-    assert.equal(s.hazardContact.active, false, `no hazard contact at ${songMs}`);
-    assert.equal(s.hazardContact.sinceMs, null);
+    contacted ||= s.hazardContact.active;
+    if (armed) { assert.equal(s.hazardContact.active, false, `no hazard contact at ${songMs}`); assert.equal(s.hazardContact.sinceMs, null); }
+  }
+  if (!armed) {
+    assert.equal(contacted, true, "control: the wall is touched");
+    assert.deepEqual(coordinator.getHazardOutcomes().map((entry) => [entry.kind, entry.result]), [["bomb", "contact"], ["wall", "contact"]], "control: bomb and wall contact");
+    assert.equal(coordinator.getScorePartitions()[0].bombContacts, 1);
+    assert.equal(coordinator.getScorePartitions()[0].obstacleContacts, 1);
+    continue;
   }
   assert.deepEqual(coordinator.getHazardOutcomes(), []);
   assert.deepEqual(snap(coordinator).obstacleOutcomes, []);
@@ -402,8 +411,13 @@ const results = (coordinator) => coordinator.getJudgements().map((entry) => [ent
   assert.equal(snap(coordinator).live.warmup, undefined);
   assert.equal(coordinator.getScorePartitions()[0].combo, 1);
   assert.equal(coordinator.getScorePartitions()[0].bombContacts, 0);
+  assert.equal(snap(coordinator).live.hazardExcludedThroughMs, 40_500, "first hit position plus 500 ms");
+  for (let songMs = 40_300; songMs <= 40_900; songMs += 100) assert.equal(frame(songMs, [-0.4, 1], [1, 2]).hazardContact.active, false, `a wall starting inside the grace stays uncollidable at ${songMs}`);
   for (let songMs = 41_900; songMs <= 42_500; songMs += 100) frame(songMs, [-0.4, 1], [1, 2]);
-  assert.equal(coordinator.getScorePartitions()[0].obstacleContacts, 1, "hazards collide after the first hit");
+  assert.equal(coordinator.getScorePartitions()[0].obstacleContacts, 1, "hazards after the grace collide");
+  coordinator.reset(at.ts(43_000));
+  coordinator.setLiveEntry(true);
+  assert.equal("hazardExcludedThroughMs" in snap(coordinator).live, false);
 }
 
 console.log("Live entry: ghost preview, song-time 3-2-1, goLive without reset, go+500 ms exclusion, join start/middle/late, pause and tracking re-entry, join warm-up (no misses or hazards before the first hit), and unchanged normal countdown passed.");

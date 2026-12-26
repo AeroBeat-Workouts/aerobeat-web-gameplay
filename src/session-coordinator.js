@@ -268,6 +268,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   let liveExcludedThroughMs = /** @type {number | null} */ (null);
   /** Join warm-up: until the athlete's first hit, misses are not judged and hazards do not exist. */
   let joinWarmup = false;
+  /** Hazards starting at or before this stay uncollidable after a warm-up (first hit + grace). */
+  let hazardExcludedThroughMs = /** @type {number | null} */ (null);
   let equipmentConfigIdentityValue = /** @type {string | null} */ (null);
   let frameEquipmentPoses = /** @type {ReadonlyMap<string, AeroResolvedEquipmentPose>} */ (new Map());
   /** An accepted publication may repeat on render ticks without becoming new evidence. */
@@ -1242,6 +1244,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     recordedPlayReplay = false;
     liveEntry = false;
     joinWarmup = false;
+    hazardExcludedThroughMs = null;
     state = packageId === null ? "idle" : "calibrating";
     pauseReason = packageId === null ? null : "calibration_required";
     calibrationId = null;
@@ -1722,8 +1725,9 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   /**
    * The first hit of a join warm-up. Everything before the hit note stays
-   * unjudged (notes sharing its time still count); hazards that are already
-   * due cannot collide. The caller's frame publishes the result.
+   * unjudged (notes sharing its time still count); hazards starting within the
+   * grace after the current position stay uncollidable. The caller's frame
+   * publishes the result.
    *
    * @param {DataRecord} event The note that was hit.
    */
@@ -1732,8 +1736,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     let boundaryMs = -1;
     for (const other of runEvents()) { const otherMs = Number(other.centerTimestampMs); if (otherMs < centerMs && otherMs > boundaryMs) boundaryMs = otherMs; }
     if (boundaryMs >= 0) excludeLiveThrough(boundaryMs);
-    const hazardCutMs = Math.max(centerMs, timelinePositionMs);
-    for (const other of runEvents()) if (isHazardEvent(other) && Number(other.centerTimestampMs) <= hazardCutMs) visualTestExcludedEventIds.add(String(other.eventId));
+    hazardExcludedThroughMs = timelinePositionMs + LIVE_GO_GRACE_MS;
+    for (const other of runEvents()) if (isHazardEvent(other) && Number(other.centerTimestampMs) <= hazardExcludedThroughMs) visualTestExcludedEventIds.add(String(other.eventId));
     if (liveJoinedAtMs === null) liveJoinedAtMs = Math.min(centerMs, timelinePositionMs);
     joinWarmup = false;
   }
@@ -1745,7 +1749,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   function liveEntrySnapshot() {
     const preview = liveEntry && (state === "calibrating" || state === "countdown" || state === "paused_manual" || state === "paused_tracking");
-    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs, ...(joinWarmup ? { warmup: true } : {}) });
+    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs, ...(joinWarmup ? { warmup: true } : {}), ...(hazardExcludedThroughMs === null ? {} : { hazardExcludedThroughMs }) });
   }
 
   function cancelCountdown() {
@@ -2967,7 +2971,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     liveSwapScoreVariant = null; chartSwaps.length = 0; chartSwapsDirty = true;
     authoredEquipmentIdentities.clear();
     if (authoredModePlan) for (const mode of ["flow", "boxing"]) authoredEquipmentIdentities.set(mode, String(/** @type {DataRecord} */ (authoredModePlan.equipmentConfigIdentities[mode]).value));
-    judgedIds.clear(); sortedJudgedIds.length = 0; obstacleOutcomeIds.clear(); bombOutcomeIds.clear(); colliderCursors = new WeakMap(); obstacleLists = new WeakMap(); judgedEventIdsDirty = true; pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); activeEventIdsDirty = true; judgements.length = 0; judgementsDirty = true; shadowJudgements.length = 0; shadowJudgementsDirty = true; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); scorePartitionsDirty = true; obstacleStates.clear(); obstacleOutcomes.length = 0; obstacleOutcomesDirty = true; obstacleOutcomesUnsorted = false; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; hazardOutcomesCacheDirty = true; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null;
+    judgedIds.clear(); sortedJudgedIds.length = 0; obstacleOutcomeIds.clear(); bombOutcomeIds.clear(); colliderCursors = new WeakMap(); obstacleLists = new WeakMap(); judgedEventIdsDirty = true; pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); activeEventIdsDirty = true; judgements.length = 0; judgementsDirty = true; shadowJudgements.length = 0; shadowJudgementsDirty = true; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); scorePartitionsDirty = true; obstacleStates.clear(); obstacleOutcomes.length = 0; obstacleOutcomesDirty = true; obstacleOutcomesUnsorted = false; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; hazardOutcomesCacheDirty = true; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null; hazardExcludedThroughMs = null;
     if (authoredModePlan) selectAuthoredSegment(authoredCursorAt(0));
     else synchronizeKneeHandSequences(true);
   }
