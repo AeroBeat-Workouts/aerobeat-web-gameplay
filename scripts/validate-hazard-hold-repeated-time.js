@@ -7,8 +7,10 @@
 // cleared occupancy and released hazard contact on every repeated frame, so
 // `snapshot.hazardContact.active` flickered true/false while the head stayed
 // inside a wall (and Flow re-entered a new contact episode every advancing
-// frame). Real rollbacks (song time decreasing, or measurement time not
-// increasing) must still release.
+// frame). The hold also covers a newer measurement whose derived song time
+// drops because its age grew (webcam frame-age jitter) while the session
+// timeline did not go backward. Real rollbacks (measurement time not
+// increasing, a lower frozen tick, the clock going backward) must still release.
 //
 // Drives the real session coordinator through its public advance() path for
 // both Flow (flow_colliders_v1 walls) and Boxing (boxing_collider_v1 weave
@@ -156,19 +158,72 @@ for (const mode of /** @type {const} */ (["flow", "boxing"])) {
     }
   }
 
-  // --- 2a. True rollback: sample song time goes backward (clock steady, older measurement age) ---
+  // --- 2a. Static timeline, newer measurement with a LARGER age: a hold, not a rollback ---
+  // Webcam frame-age jitter: the session timeline does not move this frame but the new
+  // measurement is older relative to the frame, so its derived song time (timeline - age) drops
+  // below the prior's. Through 71996245 this hit the rollback guard and released contact.
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE, 990);
+    send(c, mode, 1020, 1020, INSIDE[mode], 1010); // age 10 -> sample song 1010
+    const sinceMs = c.getSnapshot().hazardContact.sinceMs;
+    expectHeld(c, sinceMs, `${mode} age jitter: entry`);
+    send(c, mode, 1040, 1020, INSIDE[mode], 1028); // timeline static, age 12 -> sample song 1008
+    expectHeld(c, sinceMs, `${mode} age jitter: static timeline, age 10 -> 12 ms`);
+    send(c, mode, 1080, 1060, INSIDE[mode], 1050); // timeline 1060, age 30 -> sample song 1030
+    expectHeld(c, sinceMs, `${mode} age jitter: timeline moved again`);
+    send(c, mode, 1100, 1060, INSIDE[mode], 1060); // timeline static, age 40 -> sample song 1020 (30 ms drop)
+    expectHeld(c, sinceMs, `${mode} age jitter: static timeline, larger age jump`);
+    send(c, mode, 1120, 1100, INSIDE[mode]);
+    expectHeld(c, sinceMs, `${mode} age jitter: next advancing frame`);
+    expectSingleEpisode(c, mode, sinceMs, 1140, "age jitter");
+  }
+
+  // --- 2d. Timeline ADVANCES but the derived song time still goes backward (age grew more than
+  // the timeline moved). The drop is age increase - timeline advance, so it never exceeds the
+  // age increase: also a hold. A republish of that evidence must not release either.
   {
     const c = ready(mode, events(mode, 900, 1600));
     send(c, mode, 1000, 1000, OUTSIDE);
     send(c, mode, 1040, 1040, INSIDE[mode]);
-    send(c, mode, 1080, 1080, INSIDE[mode]);
-    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} rollback: active inside the wall`);
-    // Song clock holds at 1080 and measurement time advances (1080 -> 1090), but the sample is
-    // 30 ms old at wall 1120, so its derived song time (1080 - 30 = 1050) goes backward.
-    send(c, mode, 1120, 1080, INSIDE[mode], 1090);
-    const hc = c.getSnapshot().hazardContact;
-    assert.equal(hc.active, false, `${mode} rollback: song time going backward still releases contact`);
-    assert.equal(hc.releasedAtMs, 1080, `${mode} rollback: released at the rollback tick`);
+    send(c, mode, 1080, 1080, INSIDE[mode]); // age 0 -> sample song 1080
+    const sinceMs = c.getSnapshot().hazardContact.sinceMs;
+    expectHeld(c, sinceMs, `${mode} advancing-timeline drop: inside`);
+    const aged = evidence("aged", 1090, INSIDE[mode]);
+    advanceWith(c, mode, 1130, 1100, aged); // timeline +20, age 40 -> sample song 1060 (20 ms drop)
+    expectHeld(c, sinceMs, `${mode} advancing-timeline drop: timeline +20, age 0 -> 40 ms`);
+    advanceWith(c, mode, 1140, 1120, aged); // republish of the held evidence
+    expectHeld(c, sinceMs, `${mode} advancing-timeline drop: republished`);
+    send(c, mode, 1160, 1160, INSIDE[mode]);
+    expectHeld(c, sinceMs, `${mode} advancing-timeline drop: next advancing frame`);
+    expectSingleEpisode(c, mode, sinceMs, 1200, "advancing-timeline drop");
+  }
+
+  // --- 2e. Webcam-like 2 s wall hold: ~16.7 ms frames, timeline updates every 40 ms, measurement
+  // age jitters 4..36 ms. Zero releases and one contact episode (the browser proof saw 8).
+  {
+    const c = ready(mode, [obstacleEvent(mode, `${mode}-long-wall`, 900, 3200), ...(mode === "boxing" ? [keeperPunch()] : [])]);
+    let seed = 7; const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    send(c, mode, 980, 980, OUTSIDE);
+    let sinceMs = null, lastMeasured = 980; const releases = [];
+    for (let wallMs = 1000; wallMs <= 3000; wallMs += 50 / 3) {
+      const wall = Math.round(wallMs * 1000) / 1000;
+      const timeline = 40 * Math.floor(wall / 40);
+      const measured = Math.max(lastMeasured + 1, Math.round(wall - 4 - 32 * rand()));
+      lastMeasured = measured;
+      send(c, mode, wall, timeline, INSIDE[mode], measured);
+      const hc = c.getSnapshot().hazardContact;
+      if (sinceMs === null && hc.active) sinceMs = hc.sinceMs;
+      else if (sinceMs !== null && (!hc.active || hc.sinceMs !== sinceMs || hc.releasedAtMs !== null)) releases.push({ wall, timeline, measured, hc });
+    }
+    assert.ok(sinceMs !== null, `${mode} webcam hold: contact began`);
+    assert.deepEqual(releases.slice(0, 3), [], `${mode} webcam hold: zero releases across a 2 s jittered hold (${releases.length})`);
+    send(c, mode, 3020, 3040, OUTSIDE);
+    assert.equal(c.getSnapshot().hazardContact.active, false, `${mode} webcam hold: leaving the wall releases`);
+    for (let ms = 3080; ms <= 3280; ms += 40) send(c, mode, ms, ms, OUTSIDE);
+    const outcomes = outcomesOf(c, mode);
+    assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.result]), [[`${mode}-long-wall`, "contact"]], `${mode} webcam hold: one contact outcome`);
+    if (mode === "flow") assert.equal(c.getScorePartitions()[0].obstacleContacts, 1, "flow webcam hold: exactly one contact episode counted");
   }
 
   // --- 2b. True rollback: measurement time does not increase (new frame id, same measurement) ---
