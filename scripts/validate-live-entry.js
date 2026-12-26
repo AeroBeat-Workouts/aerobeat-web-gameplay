@@ -263,4 +263,147 @@ for (const held of ["calibrating", "paused_manual", "paused_tracking"]) {
   assert.equal(snap(coordinator).session.timelinePositionMs, 0);
 }
 
-console.log("Live entry: ghost preview, song-time 3-2-1, goLive without reset, go+500 ms exclusion, join start/middle/late, pause and tracking re-entry, and unchanged normal countdown passed.");
+// Join warm-up: passing notes are neither hits nor misses until the first hit, which ends it for good.
+/** @param {string} sessionId @param {readonly ReturnType<typeof hook>[]} events */
+function warmupJoin(sessionId, events) {
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId });
+  const at = station(30_000);
+  coordinator.configureContent(config(events));
+  coordinator.setLiveEntry(true);
+  coordinator.setJoinWarmup(true);
+  coordinator.advance({ timestampMs: at.ts(30_000), clock: clock(30_000, true), input: input(evidence(`${sessionId}-calib`, at.ts(30_000), [])) });
+  assert.equal(coordinator.requestStart(at.ts(30_000)).accepted, true);
+  assert.throws(() => coordinator.setJoinWarmup(false), /countdown/u);
+  coordinator.goLive(33_000);
+  coordinator.advance({ timestampMs: at.ts(33_000), clock: clock(33_000, true) });
+  assert.equal(snap(coordinator).session.state, "playing");
+  assert.equal(snap(coordinator).live.warmup, true);
+  assert.equal(snap(coordinator).live.joinedAtMs, null, "a warm-up go is not a join");
+  /** @param {number} songMs @param {readonly string[]} [actions] */
+  const frame = (songMs, actions = []) => coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true), input: input(evidence(`${sessionId}-${songMs}`, at.ts(songMs), actions)) });
+  return { coordinator, at, frame };
+}
+/** @param {ReturnType<typeof createAeroGameplaySessionCoordinator>} coordinator */
+const results = (coordinator) => coordinator.getJudgements().map((entry) => [entry.eventId, entry.result]);
+
+{
+  const events = [hook("passed-a", 35_000), hook("passed-b", 37_000), hook("first", 40_000), { ...hook("first-pair", 40_000), type: "hook_right" }, hook("later-miss", 43_000)];
+  const { coordinator, frame } = warmupJoin("warmup-first-hit", events);
+  for (const songMs of [35_000, 36_000, 38_000, 39_000]) frame(songMs);
+  assert.deepEqual(results(coordinator), [], "passed notes while armed are never judged");
+  assert.equal(coordinator.getScorePartitions().length, 0);
+  assert.equal(snap(coordinator).live.warmup, true);
+  assert.equal(snap(coordinator).live.joinedAtMs, null);
+  frame(40_000, ["hook_left", "hook_right"]);
+  assert.equal("warmup" in snap(coordinator).live, false, "the first hit ends the warm-up");
+  assert.equal(snap(coordinator).live.joinedAtMs, 40_000);
+  assert.equal(coordinator.getScorePartitions()[0].hits, 2);
+  assert.equal(coordinator.getScorePartitions()[0].combo, 2);
+  assert.equal(snap(coordinator).live.excludedThroughMs, 37_000);
+  frame(45_000);
+  assert.deepEqual(results(coordinator), [["first", "hit"], ["first-pair", "hit"], ["later-miss", "miss"]], "a simultaneous pair counts; earlier notes are never missed; later misses count");
+  assert.equal(coordinator.getScorePartitions()[0].misses, 1);
+  assert.equal(coordinator.getScorePartitions()[0].combo, 0);
+}
+
+// An earlier unjudged note still inside its late window at the first hit is never missed.
+{
+  const punchRight = { ...hook("still-open", 39_950), type: "hook_right" };
+  const { coordinator, frame } = warmupJoin("warmup-open-earlier", [punchRight, hook("first", 40_000)]);
+  frame(40_000, ["hook_left"]);
+  frame(45_000);
+  assert.deepEqual(results(coordinator), [["first", "hit"]]);
+}
+
+// Pause and tracking loss keep an unfinished warm-up; after a hit it never returns.
+{
+  const { coordinator, at, frame } = warmupJoin("warmup-reentry", [hook("passed", 35_000), hook("first", 75_000), hook("after", 95_000)]);
+  coordinator.pause(at.ts(36_000));
+  frame(38_000);
+  assert.equal(snap(coordinator).live.warmup, true);
+  assert.equal(coordinator.resume(at.ts(39_000)).accepted, true);
+  coordinator.goLive(42_000);
+  frame(42_000);
+  assert.equal(snap(coordinator).live.warmup, true);
+  assert.equal(snap(coordinator).live.joinedAtMs, null);
+  coordinator.advance({ timestampMs: at.ts(50_000), clock: clock(50_000, true), input: input(null, { paused: true, fresh: true }) });
+  coordinator.advance({ timestampMs: at.ts(55_000), clock: clock(55_000, true), input: input(null) });
+  coordinator.advance({ timestampMs: at.ts(55_100), clock: clock(55_100, true) });
+  coordinator.advance({ timestampMs: at.ts(58_100), clock: clock(58_100, true) });
+  assert.equal(snap(coordinator).session.state, "playing");
+  assert.equal(snap(coordinator).live.warmup, true);
+  frame(75_000, ["hook_left"]);
+  assert.equal(snap(coordinator).live.warmup, undefined);
+  coordinator.pause(at.ts(76_000));
+  assert.equal(coordinator.resume(at.ts(77_000)).accepted, true);
+  coordinator.goLive(80_000);
+  frame(80_000);
+  assert.equal(snap(coordinator).live.warmup, undefined, "warm-up never re-arms");
+  assert.equal(snap(coordinator).live.joinedAtMs, 75_000);
+}
+
+// A never-hit song completes with no judgements; reset and setLiveEntry(false) clear the warm-up.
+{
+  const { coordinator, at, frame } = warmupJoin("warmup-never-hit", [hook("a", 50_000), hook("b", SONG_MS - 100)]);
+  frame(60_000);
+  coordinator.advance({ timestampMs: at.ts(SONG_MS), clock: clock(SONG_MS, false) });
+  assert.equal(snap(coordinator).session.state, "completed");
+  assert.deepEqual(results(coordinator), []);
+  coordinator.setLiveEntry(false);
+  assert.equal(snap(coordinator).live, undefined);
+  coordinator.setLiveEntry(true);
+  coordinator.setJoinWarmup(true);
+  coordinator.reset(at.ts(SONG_MS));
+  coordinator.setLiveEntry(true);
+  assert.equal(snap(coordinator).live.warmup, undefined);
+  assert.throws(() => coordinator.setJoinWarmup(/** @type {boolean} */ (/** @type {unknown} */ (1))), /boolean/u);
+}
+
+// Flow colliders: bombs and walls do not exist during the warm-up, and a near miss does not end it.
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "warmup-hazards" });
+  const at = station(30_000);
+  const flowVariant = { ...variant(), mode: "flow", rulesetId: "flow_colliders_v1", recipeId: null, localOnly: true };
+  /** @param {string} eventId @param {number} centerTimestampMs @param {string} type @param {object} [extra] */
+  const beat = (eventId, centerTimestampMs, type, extra = {}) => ({ schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: "variant", chartId: "chart-variant", centerTimestampMs, sourceEventIds: [`source-${eventId}`], type, ...extra });
+  const wall = (/** @type {string} */ eventId, /** @type {number} */ start) => beat(eventId, start, "obstacle", { intervalStartTimestampMs: start, intervalEndTimestampMs: start + 400, sourceGeometry: { schema: "aerobeat/obstacle_source_geometry", version: 1, coordinateSpace: "beatsaber_v3_obstacle_rect", kind: "v3_rect", x: 1, y: 0, width: 1, height: 3 }, gameplayGeometry: { schema: "aerobeat/obstacle_gameplay_geometry", version: 1, coordinateSpace: "aerobeat_top_left_grid", x: 1, y: 0, width: 1, height: 3 }, gridMask: [1, 5, 9] });
+  const note = (/** @type {string} */ eventId, /** @type {number} */ centre) => beat(eventId, centre, "note", { hand: "left", placement: 5 });
+  coordinator.configureContent({ ...config([]), selectedVariant: flowVariant, resolvedEvents: [beat("bomb", 35_000, "bomb", { placement: 5 }), wall("wall", 36_000), note("near", 38_000), note("first", 40_000), wall("after-wall", 42_000)] });
+  coordinator.setLiveEntry(true);
+  coordinator.setJoinWarmup(true);
+  const configIdentity = { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: HASH };
+  /** @param {number} songMs @param {readonly [number, number]} left @param {readonly [number, number]} nose */
+  const frame = (songMs, left, nose) => {
+    const sample = evidence(`hazard-${songMs}`, at.ts(songMs), []);
+    for (const [name, [sx, sy]] of /** @type {const} */ ([["left_wrist", left], ["right_wrist", [3.4, 1]], ["nose", nose]])) Object.assign(/** @type {object} */ (sample.anchors.find((entry) => entry.anchor === name)), { x: (sx + 0.5) / 4, y: (2.5 - sy) / 3 });
+    const equipmentPoses = ["left_wrist", "right_wrist"].map((role) => { const wrist = /** @type {ReturnType<typeof anchor>} */ (sample.anchors.find((entry) => entry.anchor === role)); return { role, mode: "flow", anchor: { x: wrist.x * 4 - 0.5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/saber_capsule_v1", configIdentity }; });
+    coordinator.advance({ timestampMs: at.ts(songMs), clock: clock(songMs, true), input: { ...input(sample), sourceIdentity: "camera" }, equipmentPoses });
+    return snap(coordinator);
+  };
+  frame(30_000, [-0.4, 1], [3, 2]);
+  assert.equal(coordinator.requestStart(at.ts(30_000)).accepted, true);
+  coordinator.goLive(33_000);
+  frame(33_000, [-0.4, 1], [3, 2]);
+  // The wrist sits on the bomb and the head inside the wall column.
+  for (let songMs = 34_700; songMs <= 36_700; songMs += 100) {
+    const s = frame(songMs, songMs <= 35_300 ? [1, 1] : [-0.4, 1], [1, 2]);
+    assert.equal(s.hazardContact.active, false, `no hazard contact at ${songMs}`);
+    assert.equal(s.hazardContact.sinceMs, null);
+  }
+  assert.deepEqual(coordinator.getHazardOutcomes(), []);
+  assert.deepEqual(snap(coordinator).obstacleOutcomes, []);
+  assert.equal(coordinator.getScorePartitions().length, 0);
+  // Pass close to a note without cutting it, then let it expire.
+  for (let songMs = 37_700; songMs <= 39_200; songMs += 100) frame(songMs, [2.45, 1], [3, 2]);
+  assert.deepEqual(results(coordinator), [], "near_timing does not judge or end the warm-up");
+  assert.equal(snap(coordinator).live.warmup, true);
+  for (let songMs = 39_800; songMs <= 40_200; songMs += 100) frame(songMs, [songMs < 40_000 ? -0.4 : 1, 1], [3, 2]);
+  assert.deepEqual(results(coordinator), [["first", "hit"]]);
+  assert.equal(snap(coordinator).live.warmup, undefined);
+  assert.equal(coordinator.getScorePartitions()[0].combo, 1);
+  assert.equal(coordinator.getScorePartitions()[0].bombContacts, 0);
+  for (let songMs = 41_900; songMs <= 42_500; songMs += 100) frame(songMs, [-0.4, 1], [1, 2]);
+  assert.equal(coordinator.getScorePartitions()[0].obstacleContacts, 1, "hazards collide after the first hit");
+}
+
+console.log("Live entry: ghost preview, song-time 3-2-1, goLive without reset, go+500 ms exclusion, join start/middle/late, pause and tracking re-entry, join warm-up (no misses or hazards before the first hit), and unchanged normal countdown passed.");
