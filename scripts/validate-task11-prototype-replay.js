@@ -144,6 +144,7 @@ for (const [action, hand, direction, sourceCell] of [["straight_left","left","up
   assert.equal(coordinator.getSnapshot().selectedVariant.recipeId,"cut_family_source_height_v1");
   coordinator.resume(4400);
   coordinator.advance({timestampMs:5400,clock:clock(1200,false)}); coordinator.advance({timestampMs:6400,clock:clock(1200,false)}); coordinator.advance({timestampMs:7400,clock:clock(1200,false)});
+  coordinator.setJoinWarmup(false);
   coordinator.advance({timestampMs:9200,clock:clock(3000,true),input:input(9200,evidence("swap-settings",9200,["squat","weave_left"]))});
   assert.deepEqual(coordinator.getJudgements().filter((entry)=>entry.eventId === "old-future").map((entry)=>entry.result),["hit"],"active old-future squat remains preserved and scores");
   assert.deepEqual(coordinator.getJudgements().filter((entry)=>entry.eventId === "replacement").map((entry)=>entry.result),["hit"],"new replacement weave scores in locked partition");

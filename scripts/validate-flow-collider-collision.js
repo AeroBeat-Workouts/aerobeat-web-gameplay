@@ -21,7 +21,7 @@ function ready(events,colliderSettings=settings(),options={}){const c=createAero
 function send(c,wallMs,songMs,left,right,nose,sourceIdentity="camera-a",frameId=`f-${wallMs}-${songMs}`){const sample=evidence(frameId,wallMs,left,right,nose);c.advance({timestampMs:wallMs,clock:clock(songMs,true),input:input(wallMs,sample,{sourceIdentity}),equipmentPoses:equipmentPosesForEvidence(sample)});return sample;}
 function invalidateWrist(sample,name){const wrist=sample.anchors.find((entry)=>entry.anchor===name);wrist.valid=false;wrist.x=null;wrist.y=null;wrist.cell=null;wrist.subcell=null;return sample;}
 function withCalibration(sample,calibrationId){sample.calibrationId=calibrationId;for(const entry of sample.anchors)entry.calibrationId=calibrationId;return sample;}
-function finishResumeCountdown(c,startMs,timelineMs){assert.equal(c.resume(startMs).accepted,true);c.advance({timestampMs:startMs+1,clock:clock(timelineMs,false)});c.advance({timestampMs:startMs+2,clock:clock(timelineMs,false)});c.advance({timestampMs:startMs+3,clock:clock(timelineMs,false)});assert.equal(c.getSnapshot().session.state,"playing");}
+function finishResumeCountdown(c,startMs,timelineMs){assert.equal(c.resume(startMs).accepted,true);c.advance({timestampMs:startMs+1,clock:clock(timelineMs,false)});c.advance({timestampMs:startMs+2,clock:clock(timelineMs,false)});c.advance({timestampMs:startMs+3,clock:clock(timelineMs,false)});assert.equal(c.getSnapshot().session.state,"playing");c.setJoinWarmup(false);}
 const lease=(owner,generation=1)=>({schema:"aerobeat/media_lease_snapshot",version:1,ownerInstanceId:owner,generation,state:"owned",resources:["camera","audio"]});
 
 {

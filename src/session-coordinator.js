@@ -268,6 +268,10 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   let liveExcludedThroughMs = /** @type {number | null} */ (null);
   /** Join warm-up: until the athlete's first hit, misses are not judged and hazards do not exist. */
   let joinWarmup = false;
+  /** The armed warm-up is a lobby join still waiting for its first hit: that hit records the join time. */
+  let joinPending = false;
+  /** The run has reached play, so any later countdown is a resume even when it restarts from calibration. */
+  let runHasPlayed = false;
   /** Hazards starting at or before this stay uncollidable after a warm-up (first hit + grace). */
   let hazardExcludedThroughMs = /** @type {number | null} */ (null);
   let equipmentConfigIdentityValue = /** @type {string | null} */ (null);
@@ -907,7 +911,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     if (typeof enabled !== "boolean") throw gameplayError("live_entry_invalid", "Live entry must be boolean");
     if (state === "countdown") throw gameplayError("live_entry_locked", "Live entry cannot change during a countdown");
     liveEntry = enabled;
-    if (!enabled) joinWarmup = false;
+    if (!enabled) joinWarmup = joinPending = false;
     liveGoPositionMs = null;
     publish(null);
     return snapshot;
@@ -917,8 +921,9 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
    * Join warm-up for a mid-song lobby join. While armed, notes that pass are
    * never judged (no miss, no combo break), bombs and obstacles neither collide
    * nor produce outcomes, and no join time is recorded. The first hit ends it;
-   * it is never re-armed by a pause or tracking loss. setLiveEntry(false) and
-   * reset() clear it; changes are refused mid-countdown.
+   * an unfinished one survives a pause or tracking loss, and every later resume
+   * countdown arms a new warm-up that leaves the join time alone.
+   * setLiveEntry(false) and reset() clear it; changes are refused mid-countdown.
    *
    * @param {boolean} enabled
    */
@@ -926,11 +931,17 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     assertOpen();
     if (typeof enabled !== "boolean") throw gameplayError("join_warmup_invalid", "Join warm-up must be boolean");
     if (state === "countdown") throw gameplayError("live_entry_locked", "Join warm-up cannot change during a countdown");
-    joinWarmup = enabled;
-    // A contact already in flight must not stay published once hazards are off.
-    if (enabled) { previousNoseSample = null; occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; }
+    joinPending = enabled;
+    if (enabled) armWarmup(); else joinWarmup = false;
     publish(null);
     return snapshot;
+  }
+
+  /** Notes that pass are not judged and hazards do nothing until the next hit. */
+  function armWarmup() {
+    joinWarmup = true;
+    // A contact already in flight must not stay published once hazards are off.
+    previousNoseSample = null; occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null;
   }
 
   /**
@@ -973,7 +984,9 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     const previousEquipmentConfigIdentity = equipmentConfigIdentityValue;
     const previousAuthoredIdentities = new Map(authoredEquipmentIdentities);
     generation += 1;
+    const previousRunHasPlayed = runHasPlayed;
     clearRunTruth();
+    runHasPlayed = previousRunHasPlayed;
     timelinePositionMs = positionMs;
     authoredHeadingCursor = headingCursorAt(positionMs);
     countdownTimelinePositionMs = positionMs;
@@ -1243,7 +1256,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     sessionInputKind = "camera";
     recordedPlayReplay = false;
     liveEntry = false;
-    joinWarmup = false;
+    joinWarmup = joinPending = false;
     hazardExcludedThroughMs = null;
     state = packageId === null ? "idle" : "calibrating";
     pauseReason = packageId === null ? null : "calibration_required";
@@ -1620,6 +1633,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   /** @param {AeroCountdownReason} reason */
   function beginCountdown(reason) {
+    // Every resume of a run that has played (manual or after tracking loss), live or frozen-audio, warms up until the next hit.
+    if (runHasPlayed && sessionPurpose === "play") armWarmup();
     state = "countdown";
     pauseReason = null;
     countdownReason = reason;
@@ -1652,6 +1667,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       countdown = countdownSnapshot("complete", countdownReason, null, timestampMs, calibrationId);
       state = "playing";
       pauseReason = null;
+      runHasPlayed = true;
     }
   }
 
@@ -1702,10 +1718,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     // judged and never count as misses; an obstacle overlapping go cannot collide.
     excludeLiveThrough(boundaryMs);
     // During a join warm-up the athlete has not joined until the first hit.
-    if (liveJoinedAtMs === null && !joinWarmup) liveJoinedAtMs = goPositionMs;
+    if (liveJoinedAtMs === null && !joinPending) liveJoinedAtMs = goPositionMs;
     countdown = liveCountdownSnapshot("complete", countdownReason, null);
     countdownReason = null;
     liveGoPositionMs = null;
+    runHasPlayed = true;
     state = "playing";
     pauseReason = null;
     clearContinuousCollisionHistory();
@@ -1724,7 +1741,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   }
 
   /**
-   * The first hit of a join warm-up. Everything before the hit note stays
+   * The first hit of a join or resume warm-up. Everything before the hit note stays
    * unjudged (notes sharing its time still count); hazards starting within the
    * grace after the current position stay uncollidable. The caller's frame
    * publishes the result.
@@ -1738,8 +1755,14 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     if (boundaryMs >= 0) excludeLiveThrough(boundaryMs);
     hazardExcludedThroughMs = timelinePositionMs + LIVE_GO_GRACE_MS;
     for (const other of runEvents()) if (isHazardEvent(other) && Number(other.centerTimestampMs) <= hazardExcludedThroughMs) visualTestExcludedEventIds.add(String(other.eventId));
-    if (liveJoinedAtMs === null) liveJoinedAtMs = Math.min(centerMs, timelinePositionMs);
-    joinWarmup = false;
+    if (joinPending && liveJoinedAtMs === null) liveJoinedAtMs = Math.min(centerMs, timelinePositionMs);
+    joinWarmup = joinPending = false;
+  }
+
+  /** Present for any run, live or not, while warming up and after the hit that ended a warm-up.
+   * The renderer draws an armed warm-up translucent, and keeps the excluded events translucent. */
+  function warmupSnapshot() {
+    return Object.freeze({ schema: "aerobeat/warmup_snapshot", version: 1, armed: joinWarmup, excludedThroughMs: liveExcludedThroughMs, hazardExcludedThroughMs });
   }
 
   /** @param {"three" | "two" | "one" | "complete"} countdownState @param {AeroCountdownReason | null} reason @param {number | null} value */
@@ -1749,7 +1772,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   function liveEntrySnapshot() {
     const preview = liveEntry && (state === "calibrating" || state === "countdown" || state === "paused_manual" || state === "paused_tracking");
-    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs, ...(joinWarmup ? { warmup: true } : {}), ...(hazardExcludedThroughMs === null ? {} : { hazardExcludedThroughMs }) });
+    return Object.freeze({ schema: "aerobeat/live_entry_snapshot", version: 1, preview, goPositionMs: state === "countdown" ? liveGoPositionMs : null, joinedAtMs: liveJoinedAtMs, excludedThroughMs: liveExcludedThroughMs, ...(joinPending ? { warmup: true } : {}), ...(hazardExcludedThroughMs === null ? {} : { hazardExcludedThroughMs }) });
   }
 
   function cancelCountdown() {
@@ -2942,7 +2965,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       scorePartitions: snapshotScorePartitions, chartSwaps: snapshotChartSwaps, error,
       // Present only for live-entry (radio) sessions or a run that went live, so
       // ordinary playlist snapshots are unchanged.
-      ...(liveEntry || joinWarmup || liveJoinedAtMs !== null ? { live: liveEntrySnapshot() } : {})
+      ...(liveEntry || liveJoinedAtMs !== null ? { live: liveEntrySnapshot() } : {}),
+      ...(joinWarmup || hazardExcludedThroughMs !== null ? { warmup: warmupSnapshot() } : {})
     });
   }
 
@@ -2963,7 +2987,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       scorePartitions: Object.freeze([...partitions.values()].map((entry) => Object.freeze({ ...entry }))), chartSwaps: Object.freeze([...chartSwaps]), error: null,
       // Present only for live-entry (radio) sessions or a run that went live, so
       // ordinary playlist snapshots are unchanged.
-      ...(liveEntry || joinWarmup || liveJoinedAtMs !== null ? { live: liveEntrySnapshot() } : {})
+      ...(liveEntry || liveJoinedAtMs !== null ? { live: liveEntrySnapshot() } : {}),
+      ...(joinWarmup || hazardExcludedThroughMs !== null ? { warmup: warmupSnapshot() } : {})
     });
   }
 
@@ -2972,6 +2997,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     liveSwapScoreVariant = null; chartSwaps.length = 0; chartSwapsDirty = true;
     authoredEquipmentIdentities.clear();
     if (authoredModePlan) for (const mode of ["flow", "boxing"]) authoredEquipmentIdentities.set(mode, String(/** @type {DataRecord} */ (authoredModePlan.equipmentConfigIdentities[mode]).value));
+    runHasPlayed = false; if (!joinPending) joinWarmup = false;
     judgedIds.clear(); sortedJudgedIds.length = 0; obstacleOutcomeIds.clear(); bombOutcomeIds.clear(); colliderCursors = new WeakMap(); obstacleLists = new WeakMap(); judgedEventIdsDirty = true; pendingFlowNearIds.clear(); rejectedFlowDirectionIds.clear(); activeIds.clear(); activeEventIdsDirty = true; judgements.length = 0; judgementsDirty = true; shadowJudgements.length = 0; shadowJudgementsDirty = true; shadowConsumed.clear(); consumedActions.clear(); consumedGuardPunchWindows.clear(); hitDepthHalfByEventId.clear(); flowSliceByEventId.clear(); partitions.clear(); scorePartitionsDirty = true; obstacleStates.clear(); obstacleOutcomes.length = 0; obstacleOutcomesDirty = true; obstacleOutcomesUnsorted = false; finalizedObstacleIds.clear(); occupiedObstacleIds.clear(); hazardContactSinceMs = null; hazardContactReleasedAtMs = null; previousNoseSample = null; lastObstacleSourceIdentity = null; obstacleEpisodeOrdinal = 0; bombStates.clear(); hazardOutcomes.length = 0; hazardOutcomesDirty = false; hazardOutcomesCacheDirty = true; clearColliderSamples(); cancelKneeHandSequences(); leftWristHistory = Object.freeze([]); rightWristHistory = Object.freeze([]); leftPoseHistory = Object.freeze([]); rightPoseHistory = Object.freeze([]); leftWristBaselineRequired = false; rightWristBaselineRequired = false; noseBaselineRequired = false; pendingHazardBreak = false; pendingBombContacts = 0; pendingObstacleContacts = 0; visualTestInteraction = null; lastVisualTestInteractionEpoch = null; visualTestExcludedEventIds.clear(); seekExcludedThroughMs = -1; equipmentConfigIdentityValue = null; frameEquipmentPoses = new Map(); timelinePositionMs = 0; countdownTimelinePositionMs = 0; latestEvidence = null; lastEvidenceFrameId = null; lastEvidenceFrameFrozenTickId = null; lastInput = null; countdown = inactiveCountdown(timestampMs); liveGoPositionMs = null; liveJoinedAtMs = null; liveExcludedThroughMs = null; hazardExcludedThroughMs = null;
     if (authoredModePlan) selectAuthoredSegment(authoredCursorAt(0));
     else synchronizeKneeHandSequences(true);

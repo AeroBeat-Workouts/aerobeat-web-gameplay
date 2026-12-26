@@ -489,6 +489,7 @@ test("pause cancels in-flight sequence, resume cannot restore held progress", ()
   assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "cancelled");
   assert.equal(c.resume(521).accepted, true);
   for (const wall of [522, 523, 524]) c.advance({ timestampMs: wall, clock: clock(500, false) });
+  c.setJoinWarmup(false); // this test is about held progress, not the resume warm-up
   descend(c); send(c, 1100, 0);
   assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]]);
 });
@@ -589,6 +590,7 @@ test("a retained cancelled knee finalizes under its original truth after switchi
   assert.equal(c.getSnapshot().kneeHandSequences[0].view.sequencePhase, "cancelled");
   assert.equal(c.resume(521).accepted, true);
   for (const t of [522, 523, 524]) c.advance({ timestampMs: t, clock: clock(500, false) });
+  c.setJoinWarmup(false);
   const sample = evidence(1051, 0);
   c.advance({ timestampMs: 1061, clock: clock(1051), input: input(sample), equipmentPoses: poses(sample).map(pose => ({ ...pose, mode: "flow", geometryIdentity: "aerobeat/saber_capsule_v1" })) });
   assert.deepEqual(results(c), [["planner-stable-drop-left", "miss"]], "cancelled progress cannot resurrect after a mode change");

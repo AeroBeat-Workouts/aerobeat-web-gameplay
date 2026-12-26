@@ -1421,6 +1421,7 @@ for (const [label, wristX, timeMs] of [
   assert.equal(coordinator.getSnapshot().judgedEventIds.includes("same-past"), true);
   coordinator.resume(4100);
   coordinator.advance({ timestampMs: 5100, clock: clock(1000, false) }); coordinator.advance({ timestampMs: 6100, clock: clock(1000, false) }); coordinator.advance({ timestampMs: 7100, clock: clock(1000, false) });
+  coordinator.setJoinWarmup(false);
   coordinator.advance({ timestampMs: 8000, clock: clock(3000, true), input: input(8000, evidence("same-collision-frame", 8000, ["squat", "weave_left"])) });
   coordinator.advance({ timestampMs: 8500, clock: clock(3500, true), input: input(8500, evidence("same-future-frame", 8500, ["weave_right"])) });
   const oldPartition = coordinator.getScorePartitions().find((entry) => entry.profileId === "profile");
