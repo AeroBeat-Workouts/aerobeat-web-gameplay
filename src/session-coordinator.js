@@ -220,6 +220,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   let hazardContactSinceMs = null;
   let hazardContactReleasedAtMs = null;
   let previousNoseSample = /** @type {NoseSample | null} */ (null);
+  /* 69p6x: session timeline position when previousNoseSample was adopted (hold vs rollback). */
+  let previousNoseTimelineMs = 0;
   let lastObstacleSourceIdentity = /** @type {string | null} */ (null);
   let obstacleEpisodeOrdinal = 0;
   const bombStates = /** @type {Map<string, BombState>} */ (new Map());
@@ -1892,7 +1894,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     lastEvidenceFrameId = evidenceFrameId;
     lastEvidenceFrameFrozenTickId = frozenTickId;
     latestEvidenceTimelineMs = sample.songTimeMs;
-    if (variant.rulesetId === FLOW_COLLIDER_RULESET && noseBaselineRequired) { noseBaselineRequired = false; previousNoseSample = sample; finalizeObstacles(obstacles); return; }
+    if (variant.rulesetId === FLOW_COLLIDER_RULESET && noseBaselineRequired) { noseBaselineRequired = false; previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs; finalizeObstacles(obstacles); return; }
     if (frozenTickId !== null) {
       if (priorFrozenTickId !== null && frozenTickId < priorFrozenTickId) {
         previousNoseSample = null;
@@ -1901,6 +1903,24 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeObstacles(obstacles);
         return;
       }
+      /* 69p6x: frozen evidence has age 0, so a newer frozenTickId on an unmoved song clock is a
+         zero-length segment (no clip, so an occupied obstacle would exit). Hold instead: keep
+         occupancy and contact, and adopt this tick as the baseline. */
+      if (prior !== null && sample.songTimeMs === prior.songTimeMs) {
+        previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs;
+        return;
+      }
+    } else if (prior !== null && sample.measurementTimestampMs > prior.measurementTimestampMs && sample.songTimeMs <= prior.songTimeMs && timelinePositionMs >= previousNoseTimelineMs) {
+      /* 69p6x: a newer measurement whose derived song time (timeline - measurement age) did not
+         move forward while the session timeline did not go backward is a hold, not a rollback:
+         the song clock did not move this frame, or the measurement age grew (webcam frame-age
+         jitter). The derived drop is then age increase - timeline advance, so it never exceeds
+         the age increase. Keep occupancy and contact and evaluate nothing. Adopt this sample as
+         the baseline, clamped to the prior song time so the baseline never moves backward, so
+         a republish of this same evidence matches the identical-repeat check (a stale baseline
+         would release); the next advancing frame still covers the interval. */
+      previousNoseSample = sample.songTimeMs === prior.songTimeMs ? sample : Object.freeze({ ...sample, songTimeMs: prior.songTimeMs }); previousNoseTimelineMs = timelinePositionMs;
+      return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
       occupiedObstacleIds.clear();
@@ -1941,7 +1961,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       obstacleStates.set(eventId, tracker);
     }
     processObstacleBoundaries(boundaries);
-    previousNoseSample = sample;
+    previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs;
     finalizeObstacles(obstacles);
   }
 
@@ -1993,7 +2013,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     lastEvidenceFrameId = evidenceFrameId;
     lastEvidenceFrameFrozenTickId = frozenTickId;
     latestEvidenceTimelineMs = sample.songTimeMs;
-    if (noseBaselineRequired) { noseBaselineRequired = false; previousNoseSample = sample; finalizeBoxingObstacles(obstacles); return; }
+    if (noseBaselineRequired) { noseBaselineRequired = false; previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs; finalizeBoxingObstacles(obstacles); return; }
     if (frozenTickId !== null) {
       if (priorFrozenTickId !== null && frozenTickId < priorFrozenTickId) {
         previousNoseSample = null;
@@ -2002,6 +2022,24 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeBoxingObstacles(obstacles);
         return;
       }
+      /* 69p6x: frozen evidence has age 0, so a newer frozenTickId on an unmoved song clock is a
+         zero-length segment (no clip, so an occupied obstacle would exit). Hold instead: keep
+         occupancy and contact, and adopt this tick as the baseline. */
+      if (prior !== null && sample.songTimeMs === prior.songTimeMs) {
+        previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs;
+        return;
+      }
+    } else if (prior !== null && sample.measurementTimestampMs > prior.measurementTimestampMs && sample.songTimeMs <= prior.songTimeMs && timelinePositionMs >= previousNoseTimelineMs) {
+      /* 69p6x: a newer measurement whose derived song time (timeline - measurement age) did not
+         move forward while the session timeline did not go backward is a hold, not a rollback:
+         the song clock did not move this frame, or the measurement age grew (webcam frame-age
+         jitter). The derived drop is then age increase - timeline advance, so it never exceeds
+         the age increase. Keep occupancy and contact and evaluate nothing. Adopt this sample as
+         the baseline, clamped to the prior song time so the baseline never moves backward, so
+         a republish of this same evidence matches the identical-repeat check (a stale baseline
+         would release); the next advancing frame still covers the interval. */
+      previousNoseSample = sample.songTimeMs === prior.songTimeMs ? sample : Object.freeze({ ...sample, songTimeMs: prior.songTimeMs }); previousNoseTimelineMs = timelinePositionMs;
+      return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
       occupiedObstacleIds.clear();
@@ -2058,7 +2096,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       obstacleStates.set(eventId, tracker);
     }
     processObstacleBoundaries(boundaries);
-    previousNoseSample = sample;
+    previousNoseSample = sample; previousNoseTimelineMs = timelinePositionMs;
     // Flow-aligned: finalize AFTER the current frame's sample was scored, so
     // the sample that crosses intervalEnd extends coverage to intervalEnd and
     // a full safe pass can finalize as "avoided" (htc8).
