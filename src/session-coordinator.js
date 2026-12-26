@@ -1823,6 +1823,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeObstacles(obstacles);
         return;
       }
+    } else if (prior !== null && sample.songTimeMs === prior.songTimeMs && sample.measurementTimestampMs > prior.measurementTimestampMs) {
+      /* 69p6x: a newer measurement at the SAME song time (the song clock did not move this
+         frame) is a hold, not a rollback: keep occupancy and contact, evaluate nothing, and keep
+         the prior sample as the baseline so the next advancing frame covers the whole interval. */
+      return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
       occupiedObstacleIds.clear();
@@ -1924,6 +1929,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         finalizeBoxingObstacles(obstacles);
         return;
       }
+    } else if (prior !== null && sample.songTimeMs === prior.songTimeMs && sample.measurementTimestampMs > prior.measurementTimestampMs) {
+      /* 69p6x: a newer measurement at the SAME song time (the song clock did not move this
+         frame) is a hold, not a rollback: keep occupancy and contact, evaluate nothing, and keep
+         the prior sample as the baseline so the next advancing frame covers the whole interval. */
+      return;
     } else if (prior !== null && (sample.measurementTimestampMs <= prior.measurementTimestampMs || sample.songTimeMs <= prior.songTimeMs)) {
       previousNoseSample = null;
       occupiedObstacleIds.clear();

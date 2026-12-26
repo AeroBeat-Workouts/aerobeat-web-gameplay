@@ -1,0 +1,167 @@
+// @ts-check
+//
+// 69p6x: a nose sample whose song time equals the prior sample's song time
+// (the song clock did not move this frame — e.g. headless media.currentTime
+// updates every ~40 ms while frames run every 20 ms) is a HOLD, not a rollback.
+// Pre-fix, the obstacle rollback guard `sample.songTimeMs <= prior.songTimeMs`
+// cleared occupancy and released hazard contact on every repeated frame, so
+// `snapshot.hazardContact.active` flickered true/false while the head stayed
+// inside a wall (and Flow re-entered a new contact episode every advancing
+// frame). Real rollbacks (song time decreasing, or measurement time not
+// increasing) must still release.
+//
+// Drives the real session coordinator through its public advance() path for
+// both Flow (flow_colliders_v1 walls) and Boxing (boxing_collider_v1 weave
+// obstacles).
+
+import assert from "node:assert/strict";
+import { createAeroGameplaySessionCoordinator } from "../src/index.js";
+
+const HASH = "a".repeat(64);
+const EQUIPMENT_CONFIG_IDENTITY = Object.freeze({ schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: "b".repeat(64) });
+const PROFILE_IDENTITY = Object.freeze({ schema: "aerobeat/prototype_tuning_identity", version: 1, profileId: "profile", profileVersion: "1", contentHash: HASH, class: "between_run_ruleset", regenerationRequired: false });
+
+function variant(mode) {
+  const rulesetId = mode === "flow" ? "flow_colliders_v1" : "boxing_collider_v1";
+  return { variantId: `hold-${mode}`, chartId: `chart-hold-${mode}`, mode, rulesetId, recipeId: null, modifierIds: [], ranked: false, localOnly: true, mapHash: { schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: HASH }, scoreIdentityHash: { schema: "aerobeat/content_hash", version: 1, algorithm: "sha256", value: HASH }, provenance: { kind: "imported" } };
+}
+
+// Full-height wall in grid column 1 (Flow) / column 0 (Boxing weave_right).
+function obstacleEvent(mode, eventId, startMs, endMs) {
+  const v = variant(mode);
+  const x = mode === "flow" ? 1 : 0;
+  const geometry = { x, y: 0, width: 1, height: 3 };
+  const gridMask = [x, x + 4, x + 8];
+  const base = { schema: "aerobeat/resolved_content_event", version: 3, eventId, variantId: v.variantId, chartId: v.chartId, centerTimestampMs: startMs, intervalStartTimestampMs: startMs, intervalEndTimestampMs: endMs, sourceEventIds: [`source-${eventId}`], gameplayGeometry: { schema: "aerobeat/obstacle_gameplay_geometry", version: 1, coordinateSpace: "aerobeat_top_left_grid", ...geometry }, gridMask };
+  if (mode === "flow") return { ...base, type: "obstacle", sourceGeometry: { schema: "aerobeat/obstacle_source_geometry", version: 1, coordinateSpace: "beatsaber_v3_obstacle_rect", kind: "v3_rect", ...geometry } };
+  const noseSafeCells = Array.from({ length: 12 }, (_, cell) => cell).filter((cell) => !gridMask.includes(cell));
+  return { ...base, type: "weave_right", sourceGeometry: { schema: "aerobeat/obstacle_source_geometry", version: 1, coordinateSpace: "beatsaber_v2_legacy_obstacle", kind: "v2_type_1", ...geometry }, blockedCells: [...gridMask], checkpoint: { kind: "instantaneous", freshnessMs: 150, timingWindowMs: 180, noseSafeCells }, spatialTarget: { targetCell: 5, acceptedSubcells: [], sourceCell: -1 } };
+}
+
+/** Boxing: a future punch keeps the session playing past the obstacle window. */
+function keeperPunch() {
+  const v = variant("boxing");
+  return { schema: "aerobeat/resolved_content_event", version: 3, eventId: "hold-keeper", variantId: v.variantId, chartId: v.chartId, centerTimestampMs: 5000, sourceEventIds: ["source-hold-keeper"], type: "straight_left", spatialTarget: { targetCell: 5, acceptedSubcells: [], sourceCell: -1 } };
+}
+
+function anchor(name, measured, sx, sy) {
+  return { schema: "aerobeat/body_grid_anchor_snapshot", version: 1, anchor: name, calibrationId: "cal-1", measurementTimestampMs: measured, valid: true, confidence: 1, rawX: 0.5, rawY: 0.5, x: (sx + 0.5) / 4, y: (2.5 - sy) / 3, cell: 5, subcell: 20 };
+}
+
+function evidence(frameId, measured, nose) {
+  return { schema: "aerobeat/gameplay_evidence_snapshot", version: 1, calibrationId: "cal-1", measuredSourceFrameId: frameId, measurementTimestampMs: measured, provenance: "measured", activeBoxingActions: [], anchors: [anchor("nose", measured, ...nose), anchor("left_shoulder", measured, 0, 0), anchor("right_shoulder", measured, 3, 0), anchor("left_elbow", measured, 0, 0), anchor("right_elbow", measured, 3, 0), anchor("left_wrist", measured, -0.4, 1), anchor("right_wrist", measured, 3.4, 1)], entries: [] };
+}
+
+function equipmentPoses(mode, sample) {
+  return ["left_wrist", "right_wrist"].map((role) => {
+    const wrist = sample.anchors.find((entry) => entry.anchor === role);
+    return { role, mode, anchor: { x: wrist.x * 4 - 0.5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: mode === "flow" ? "aerobeat/saber_capsule_v1" : "aerobeat/glove_obb_v1", configIdentity: EQUIPMENT_CONFIG_IDENTITY };
+  });
+}
+
+const input = (latest) => ({ sourceIdentity: "camera-a", calibration: { calibrationId: "cal-1", readiness: "countdown" }, tracking: { gameplayPaused: false, freshCalibrationRequired: false }, countdownFrozen: false, latestEvidence: latest, straightQualifications: [] });
+const clock = (ms, playing) => ({ contextTimeSeconds: ms / 1000, positionSeconds: ms / 1000, playing });
+
+function ready(mode, events) {
+  const c = createAeroGameplaySessionCoordinator({ sessionId: `hold-${mode}-${Math.random().toString(36).slice(2)}`, countdownStepMs: 1 });
+  c.configureContent({ packageId: "package", selectedVariant: variant(mode), resolvedEvents: events, profileIdentity: PROFILE_IDENTITY });
+  c.advance({ timestampMs: 0, clock: clock(0, false), input: input(null) });
+  assert.equal(c.requestStart(0).accepted, true);
+  c.advance({ timestampMs: 1, clock: clock(0, false) });
+  c.advance({ timestampMs: 2, clock: clock(0, false) });
+  c.advance({ timestampMs: 3, clock: clock(0, false) });
+  assert.equal(c.getSnapshot().session.state, "playing");
+  return c;
+}
+
+/** One frame: wall/measurement time `wallMs`, song clock `songMs`, measured at `measuredMs` (defaults to wall). */
+function send(c, mode, wallMs, songMs, nose, measuredMs = wallMs, frameId = `f-${wallMs}-${songMs}-${measuredMs}`) {
+  const sample = evidence(frameId, measuredMs, nose);
+  c.advance({ timestampMs: wallMs, clock: clock(songMs, true), input: input(sample), equipmentPoses: equipmentPoses(mode, sample) });
+}
+
+const OUTSIDE = Object.freeze([2.5, 1]); // right of both walls
+const INSIDE = { flow: Object.freeze([1, 1]), boxing: Object.freeze([0, 1.5]) };
+const events = (mode, start, end) => mode === "flow" ? [obstacleEvent(mode, `${mode}-wall`, start, end)] : [obstacleEvent(mode, `${mode}-wall`, start, end), keeperPunch()];
+
+for (const mode of /** @type {const} */ (["flow", "boxing"])) {
+  // --- 1. Song time repeats every other frame while the nose stays inside the wall ---
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    // Frames every 20 ms of measurement time; the song clock only moves every 40 ms.
+    const frame = (i) => ({ wallMs: 1000 + 20 * i, songMs: 1000 + 40 * Math.floor(i / 2) });
+    send(c, mode, frame(0).wallMs, frame(0).songMs, OUTSIDE);
+    send(c, mode, frame(1).wallMs, frame(1).songMs, OUTSIDE);
+    assert.equal(c.getSnapshot().hazardContact.active, false, `${mode}: idle before entry`);
+    // Entry at i=2 (song 1040); stay inside through i=21 (song 1400), so ten repeated-song frames.
+    let sinceMs = null; const flickers = [];
+    for (let i = 2; i <= 21; i += 1) {
+      const { wallMs, songMs } = frame(i);
+      send(c, mode, wallMs, songMs, INSIDE[mode]);
+      const hc = c.getSnapshot().hazardContact;
+      if (!hc.active || hc.releasedAtMs !== null) flickers.push({ i, songMs, hc });
+      if (i === 2) {
+        sinceMs = hc.sinceMs;
+        assert.ok(typeof sinceMs === "number" && sinceMs >= 1000 && sinceMs <= 1040, `${mode}: entry sinceMs is the clipped crossing (${sinceMs})`);
+      } else if (hc.active) assert.equal(hc.sinceMs, sinceMs, `${mode}: sinceMs stays at the single episode entry (frame ${i}, song ${songMs})`);
+    }
+    assert.deepEqual(flickers, [], `${mode}: hazardContact stays active with zero releases across repeated song times`);
+    // Exit (song 1440), then run past the interval end so the wall finalizes.
+    send(c, mode, frame(22).wallMs, 1440, OUTSIDE);
+    const released = c.getSnapshot().hazardContact;
+    assert.equal(released.active, false, `${mode}: leaving the wall releases contact`);
+    assert.equal(released.sinceMs, sinceMs, `${mode}: release keeps the episode sinceMs`);
+    for (let songMs = 1480, wallMs = frame(22).wallMs + 40; songMs <= 1640; songMs += 40, wallMs += 40) send(c, mode, wallMs, songMs, OUTSIDE);
+    if (mode === "flow") {
+      const walls = c.getHazardOutcomes().filter((outcome) => outcome.kind === "wall");
+      assert.deepEqual(walls.map((outcome) => [outcome.eventId, outcome.result]), [["flow-wall", "contact"]], "flow: one wall contact outcome");
+      assert.equal(walls[0].firstContactTimelinePositionMs, sinceMs, "flow: first contact is the single entry");
+      assert.equal(c.getScorePartitions()[0].obstacleContacts, 1, "flow: exactly one wall contact episode counted (no re-entry per advancing frame)");
+    } else {
+      const outcomes = c.getObstacleOutcomes();
+      assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result]), [["boxing-wall", "boxing_collider_v1", "contact"]], "boxing: one obstacle contact outcome");
+      assert.equal(outcomes[0].firstContactTimelinePositionMs, sinceMs, "boxing: first contact is the single entry");
+      // Contact is one continuous interval from entry to the exit crossing (1400..1440); pre-fix
+      // the repeated frames severed the segment chain and dropped most of the inside time.
+      assert.ok(outcomes[0].contactDurationMs >= 1400 - sinceMs, `boxing: contact duration covers the whole stay (${outcomes[0].contactDurationMs} ms from ${sinceMs})`);
+    }
+  }
+
+  // --- 2a. True rollback: sample song time goes backward (clock steady, older measurement age) ---
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE);
+    send(c, mode, 1040, 1040, INSIDE[mode]);
+    send(c, mode, 1080, 1080, INSIDE[mode]);
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} rollback: active inside the wall`);
+    // Song clock holds at 1080 and measurement time advances (1080 -> 1090), but the sample is
+    // 30 ms old at wall 1120, so its derived song time (1080 - 30 = 1050) goes backward.
+    send(c, mode, 1120, 1080, INSIDE[mode], 1090);
+    const hc = c.getSnapshot().hazardContact;
+    assert.equal(hc.active, false, `${mode} rollback: song time going backward still releases contact`);
+    assert.equal(hc.releasedAtMs, 1080, `${mode} rollback: released at the rollback tick`);
+  }
+
+  // --- 2b. True rollback: measurement time does not increase (new frame id, same measurement) ---
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE);
+    send(c, mode, 1040, 1040, INSIDE[mode]);
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} stale measurement: active inside the wall`);
+    send(c, mode, 1080, 1080, INSIDE[mode], 1040, "stale-measurement");
+    assert.equal(c.getSnapshot().hazardContact.active, false, `${mode} stale measurement: non-increasing measurement time still releases contact`);
+  }
+
+  // --- 2c. Song clock rolls back: session pauses and contact is cleared ---
+  {
+    const c = ready(mode, events(mode, 900, 1600));
+    send(c, mode, 1000, 1000, OUTSIDE);
+    send(c, mode, 1040, 1040, INSIDE[mode]);
+    assert.equal(c.getSnapshot().hazardContact.active, true, `${mode} clock rollback: active inside the wall`);
+    send(c, mode, 1060, 1000, INSIDE[mode]);
+    assert.equal(c.getSnapshot().session.state, "paused_manual", `${mode} clock rollback: session pauses`);
+    assert.equal(c.getSnapshot().hazardContact.active, false, `${mode} clock rollback: contact released`);
+  }
+}
+
+console.log("Hazard contact holds through a repeated song time; true rollbacks still release (Flow + Boxing).");
