@@ -89,6 +89,34 @@ for (const hand of ["left", "right"]) {
   const wrongPose = poses(both).filter((p) => p.role !== `${hand}_wrist`);
   assert.throws(() => coordinator.advance({ timestampMs: 1020, clock: clock(1020, true), input: input(both), equipmentPoses: wrongPose }), /selected hand role/iu);
 }
+// bwbkg: a trusted webcam Flow grip slide lets the saber's hilt end sit along its blade from the wrist
+// (the athlete's fist holds the hilt centre). The reconstructed wrist keeps the strict epsilon, and the
+// real slid capsule is what scores. Without the option the slid anchor still rejects.
+{
+  for (const bad of [Number.NaN, Infinity, "0.1", 0.76, -0.76]) assert.throws(() => createAeroGameplaySessionCoordinator({ flowSaberGripSlide: bad }), /grip slide/u);
+  const slide = 0.75, up = { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }; // local +X -> judge +Y
+  const rotate = (q, v) => { const tx = 2 * (q.y * v.z - q.z * v.y), ty = 2 * (q.z * v.x - q.x * v.z), tz = 2 * (q.x * v.y - q.y * v.x); return { x: v.x + q.w * tx + (q.y * tz - q.z * ty), y: v.y + q.w * ty + (q.z * tx - q.x * tz), z: v.z + q.w * tz + (q.x * ty - q.y * tx) }; };
+  const slid = (sample, q, s = slide, error = 0) => poses(sample).map((pose) => { const axis = rotate(q, { x: 1, y: 0, z: 0 }); return { ...pose, orientation: q, anchor: { x: pose.anchor.x + s * axis.x + error, y: pose.anchor.y + s * axis.y, z: s * axis.z } }; });
+  const slidReady = (s = slide) => { const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "grip-slide", countdownStepMs: 1, flowSaberGripSlide: s }); coordinator.configureContent(config); coordinator.advance({ timestampMs: 0, clock: clock(0, false), input: { ...input(null), latestEvidence: null } }); assert.equal(coordinator.requestStart(0).accepted, true); for (const t of [1, 2, 3]) coordinator.advance({ timestampMs: t, clock: clock(0, false) }); return coordinator; };
+  // Any orientation, including out-of-plane tilt: the anchor's along-blade depth is part of the declared slide.
+  const tilt = { x: 0.3, y: -0.4, z: 0.5, w: Math.sqrt(1 - 0.5) };
+  for (const q of [up, tilt]) {
+    const sample = evidence("slid-accept", 900);
+    slidReady().advance({ timestampMs: 900, clock: clock(900, true), input: input(sample), equipmentPoses: slid(sample, q) });
+    const strict = ready(); const before = strict.getSnapshot();
+    assert.throws(() => strict.advance({ timestampMs: 900, clock: clock(900, true), input: input(sample), equipmentPoses: slid(sample, q) }), /measured wrist/u, "without the option a slid anchor still rejects");
+    assert.equal(strict.getSnapshot(), before);
+    const off = slidReady(); const offBefore = off.getSnapshot();
+    assert.throws(() => off.advance({ timestampMs: 900, clock: clock(900, true), input: input(sample), equipmentPoses: slid(sample, q, slide, equipmentPoseAnchorEpsilonWu * 2) }), /measured wrist/u, "the reconstructed wrist keeps the strict epsilon");
+    assert.equal(off.getSnapshot(), offBefore);
+    assert.throws(() => slidReady().advance({ timestampMs: 900, clock: clock(900, true), input: input(sample), equipmentPoses: slid(sample, q, slide / 2) }), /measured wrist/u, "only the declared slide is accepted");
+  }
+  // The real slid capsule scores. Left wrist just below the note cell (y .5..1.5): its hilt-end capsule spans
+  // y -0.5..0.25 and cannot reach, while the slid one spans 0.25..1.0 and cuts the note.
+  const hit = (useSlide) => { const coordinator = slidReady(); for (const t of [990, 1000, 1010]) { const sample = evidence(`slid-hit-${useSlide}-${t}`, t, [1, -0.5], [3.5, 1]); coordinator.advance({ timestampMs: t, clock: clock(t, true), input: input(sample), equipmentPoses: useSlide ? slid(sample, up) : poses(sample).map((pose) => ({ ...pose, orientation: up })) }); } return coordinator.getJudgements().find((j) => j.eventId === "pose-note")?.result; };
+  assert.equal(hit(true), "hit", "the slid capsule cuts the note");
+  assert.notEqual(hit(false), "hit", "the same wrist without the slide does not reach it");
+}
 // Runtime No Bombs is Flow-only and never permits ranked/nonlocal identity.
 {
   const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "hazard-identity" });

@@ -13,7 +13,8 @@ import {
   isPrototypeTuningIdentity,
   prototypeJudgementDefaults,
   readinessStates,
-  rulesetIds
+  rulesetIds,
+  saberCapsuleGeometry
 } from "@aerobeat/web-contracts";
 import { isObstacleGameplayGeometry, isObstacleGridMask, isObstacleSourceGeometry, maximumObstaclesPerChart } from "@aerobeat/web-contracts/obstacle-contracts";
 import { addInterval, clipNoseSegment, coversInterval, measuredNoseSample, pointContactsObstacle, maximumObstacleSampleGapMs } from "./flow-obstacle-collision.js";
@@ -75,6 +76,8 @@ const SUPPORTED_MODIFIERS = Object.freeze(["any_punch", "cross_body", "knee_drop
  * @property {number} [countdownStepMs]
  * @property {(error: unknown) => void} [onListenerError]
  * @property {import("./equipment-pose-collision.js").ReprojectEquipmentPose} [reprojectEquipmentPose] Trusted projection owner for reconstructed interior poses.
+ * @property {number} [flowSaberGripSlide] Trusted webcam Flow grip slide (bwbkg), in saber-local units: a webcam Flow pose's
+ * anchor may sit at its measured wrist + slide x pose.scale x (pose orientation applied to local +X). Default 0.
  */
 
 /**
@@ -109,6 +112,7 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   const instanceId = normalizedOptions.instanceId;
   const countdownStepMs = normalizedOptions.countdownStepMs;
   const reprojectEquipmentPose = normalizedOptions.reprojectEquipmentPose;
+  const flowSaberGripSlide = normalizedOptions.flowSaberGripSlide;
   const listeners = new Set();
   let destroyed = false;
   let generation = 0;
@@ -1409,7 +1413,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       // frozen evidence. It must pass the SAME pose/sample identity and anchor
       // checks as latched F4; never accept an arbitrary cached pose on loss.
       if (sample === null) throw gameplayError("equipment_poses_invalid", "Equipment pose requires a current valid measured wrist");
-      if (Math.abs(pose.anchor.x - sample.sx) > equipmentPoseAnchorEpsilonWu || Math.abs(pose.anchor.y - sample.sy) > equipmentPoseAnchorEpsilonWu || !anchorDepthAccepted(pose.anchor.z)) throw gameplayError("equipment_poses_invalid", "Equipment pose anchor must match its measured wrist in judge space");
+      if (!poseAnchorMatchesWrist(pose, sample)) throw gameplayError("equipment_poses_invalid", "Equipment pose anchor must match its measured wrist in judge space");
       identities.add(pose.configIdentity.value);
     }
     if (identities.size !== 1) throw gameplayError("equipment_poses_invalid", "Equipment pose roles must share one config identity");
@@ -1441,7 +1445,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     return poses.size === requiredEquipmentRoles().length && [...poses].every(([role, pose]) => {
       const accepted = prior.poses.get(role);
       const sample = role === "left_wrist" ? previousLeftWristSample : previousRightWristSample;
-      return accepted !== undefined && sample !== null && pose.mode === accepted.mode && pose.geometryIdentity === accepted.geometryIdentity && pose.configIdentity.value === accepted.configIdentity.value && Math.abs(pose.anchor.x - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(pose.anchor.y - sample.sy) <= equipmentPoseAnchorEpsilonWu && anchorDepthAccepted(pose.anchor.z);
+      return accepted !== undefined && sample !== null && pose.mode === accepted.mode && pose.geometryIdentity === accepted.geometryIdentity && pose.configIdentity.value === accepted.configIdentity.value && poseAnchorMatchesWrist(pose, sample);
     });
   }
 
@@ -1510,6 +1514,23 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     // 0.1.1 (m5ix.23): hooks are judged by direction only (own-side target, no start cell): the
     // inward component must reach boxingHookInwardShare (0.4) of the glove speed; forward motion is allowed.
     return along >= (family === "hook" ? xrHookInwardShare : xrPunchDirectionShare) * speed;
+  }
+
+  /**
+   * A pose anchor must be its measured wrist (1e-6 WU, depth per anchorDepthAccepted). A webcam Flow
+   * saber may instead declare the trusted grip slide (bwbkg): its anchor (the hilt end) sits at
+   * wrist + flowSaberGripSlide x scale x blade axis, so the wrist reconstructed from the anchor must match
+   * within the same tolerance. Scoring, sweeps and interpolation use the real (slid) anchor. VR is unchanged.
+   * @param {AeroResolvedEquipmentPose} pose @param {ColliderSample} sample
+   */
+  function poseAnchorMatchesWrist(pose, sample) {
+    const { x, y, z } = pose.anchor;
+    if (Math.abs(x - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(y - sample.sy) <= equipmentPoseAnchorEpsilonWu && anchorDepthAccepted(z)) return true;
+    if (flowSaberGripSlide === 0 || pose.mode !== "flow" || sessionInputKind === "xr") return false;
+    const q = pose.orientation, k = flowSaberGripSlide * pose.scale;
+    // Pose orientation applied to the saber's local +X (the blade axis).
+    const wx = x - k * (1 - 2 * (q.y * q.y + q.z * q.z)), wy = y - k * 2 * (q.x * q.y + q.w * q.z), wz = z - k * 2 * (q.x * q.z - q.w * q.y);
+    return Math.abs(wx - sample.sx) <= equipmentPoseAnchorEpsilonWu && Math.abs(wy - sample.sy) <= equipmentPoseAnchorEpsilonWu && anchorDepthAccepted(wz);
   }
 
   function anchorDepthAccepted(z) { return sessionInputKind === "xr" ? Number.isFinite(z) && Math.abs(z) <= 4 : Math.abs(z) <= equipmentPoseAnchorEpsilonWu; }
@@ -3137,7 +3158,7 @@ function makeEventTruth(contentPackageId, generation, sourceVariant, sourceProfi
 function normalizeOptions(options) {
   if (!isPlainRecord(options)) throw gameplayError("gameplay_options_invalid", "Gameplay options must be a plain record");
   const keys = Reflect.ownKeys(options);
-  if (keys.some((key) => typeof key !== "string" || !["sessionId", "instanceId", "countdownStepMs", "onListenerError", "reprojectEquipmentPose"].includes(key))) throw gameplayError("gameplay_options_invalid", "Gameplay options contain unknown or symbolic fields");
+  if (keys.some((key) => typeof key !== "string" || !["sessionId", "instanceId", "countdownStepMs", "onListenerError", "reprojectEquipmentPose", "flowSaberGripSlide"].includes(key))) throw gameplayError("gameplay_options_invalid", "Gameplay options contain unknown or symbolic fields");
   /** @type {Record<string, unknown>} */
   const values = {};
   for (const keyValue of keys) {
@@ -3148,9 +3169,11 @@ function normalizeOptions(options) {
   }
   const projector = values.reprojectEquipmentPose;
   if (projector !== undefined && typeof projector !== "function") throw gameplayError("gameplay_options_invalid", "Equipment pose projector must be a function");
+  const slide = values.flowSaberGripSlide ?? 0;
+  if (typeof slide !== "number" || !Number.isFinite(slide) || Math.abs(slide) > saberCapsuleGeometry.end.x) throw gameplayError("gameplay_options_invalid", "Flow saber grip slide must be a finite number within the saber length");
   const callback = values.onListenerError;
   if (callback !== undefined && typeof callback !== "function") throw gameplayError("gameplay_options_invalid", "Listener error hook must be a function");
-  return Object.freeze({ sessionId: values.sessionId === undefined ? `session-${randomToken()}` : requireString(values.sessionId, "session_id_invalid"), instanceId: values.instanceId === undefined ? null : requireString(values.instanceId, "instance_id_invalid"), countdownStepMs: values.countdownStepMs === undefined ? 1000 : positiveNumber(values.countdownStepMs, "countdown_step_invalid"), onListenerError: /** @type {((error: unknown) => void) | undefined} */ (callback), reprojectEquipmentPose: /** @type {import("./equipment-pose-collision.js").ReprojectEquipmentPose | undefined} */ (projector) });
+  return Object.freeze({ sessionId: values.sessionId === undefined ? `session-${randomToken()}` : requireString(values.sessionId, "session_id_invalid"), instanceId: values.instanceId === undefined ? null : requireString(values.instanceId, "instance_id_invalid"), countdownStepMs: values.countdownStepMs === undefined ? 1000 : positiveNumber(values.countdownStepMs, "countdown_step_invalid"), onListenerError: /** @type {((error: unknown) => void) | undefined} */ (callback), reprojectEquipmentPose: /** @type {import("./equipment-pose-collision.js").ReprojectEquipmentPose | undefined} */ (projector), flowSaberGripSlide: slide });
 }
 
 /** @param {unknown} value @returns {VisualTestInteraction} */
