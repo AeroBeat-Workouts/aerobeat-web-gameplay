@@ -342,6 +342,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     const end = Math.min(entries.length, start + count);
     for (let index = start; index < end; index += 1) {
       const entry = entries[index];
+      if (entry !== null && typeof entry === "object" && preparedEvents.get(entry)?.key === key) continue;
       // Only data that can never change may be reused later.
       if (isDeepFrozen(entry)) preparedEvents.set(/** @type {object} */ (entry), { key, event: normalizeEvent(requireRecord(entry, "content_event_invalid"), selectedVariant) });
     }
