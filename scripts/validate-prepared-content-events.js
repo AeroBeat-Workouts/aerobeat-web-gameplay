@@ -18,7 +18,15 @@ const service = create(), before = service.getSnapshot(), ready = configuration(
 assert.equal(prepareAll(service, ready), 4);
 assert.equal(service.getSnapshot(), before);
 assert.deepEqual(service.configureContent(ready), plain);
-assert.equal(JSON.stringify(service.configureContent({ ...ready, resolvedEvents: ready.resolvedEvents.filter(() => true) }).session.packageId), JSON.stringify("p"));
+// Selecting the same chart again makes new events around the same beats: nothing is checked twice, and a changed field is not reused.
+const checks = () => { let count = 0; const real = Object.freeze; Object.freeze = (value) => { count += 1; return real(value); }; return () => { Object.freeze = real; return count; }; };
+const again = configuration(ready.resolvedEvents.map((entry) => Object.freeze({ ...entry })));
+let stop = checks(); prepareAll(service, again); const reused = stop();
+stop = checks(); prepareAll(create(), configuration(events())); assert.ok(reused < stop() / 3, "prepared beats are reused");
+assert.deepEqual(create().configureContent(again), plain);
+const moved = configuration(ready.resolvedEvents.map((entry) => Object.freeze({ ...entry, centerTimestampMs: entry.centerTimestampMs + 1000 })));
+prepareAll(service, moved);
+assert.deepEqual(create().configureContent(moved), create().configureContent(configuration(moved.resolvedEvents.map((entry) => ({ ...entry, authoredBeat: { ...entry.authoredBeat } })))));
 
 // A chart prepared only in part still configures in full.
 const partial = create(), partly = configuration(events());

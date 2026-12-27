@@ -342,9 +342,14 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     const end = Math.min(entries.length, start + count);
     for (let index = start; index < end; index += 1) {
       const entry = entries[index];
-      if (entry !== null && typeof entry === "object" && preparedEvents.get(entry)?.key === key) continue;
+      if (preparedEvent(entry)?.key === key) continue;
       // Only data that can never change may be reused later.
-      if (isDeepFrozen(entry)) preparedEvents.set(/** @type {object} */ (entry), { key, event: normalizeEvent(requireRecord(entry, "content_event_invalid"), selectedVariant) });
+      if (isDeepFrozen(entry)) {
+        const prepared = { key, entry, event: normalizeEvent(requireRecord(entry, "content_event_invalid"), selectedVariant) };
+        const beat = /** @type {{authoredBeat?: unknown}} */ (entry).authoredBeat;
+        preparedEvents.set(/** @type {object} */ (entry), prepared);
+        if (beat !== null && typeof beat === "object") preparedEvents.set(beat, prepared);
+      }
     }
     return end;
   }
@@ -3288,8 +3293,27 @@ function collectEvents(normalized) {
   return Object.freeze(result);
 }
 
-/** Events checked ahead by prepareContentEvents, by source event. @type {WeakMap<object, {key: string, event: DataRecord}>} */
+/** Events checked ahead by prepareContentEvents, by source event and by its authored beat. @type {WeakMap<object, {key: string, entry: object, event: DataRecord}>} */
 const preparedEvents = new WeakMap();
+
+/**
+ * Selecting a chart again wraps the same frozen beats in new events: reuse those too when every field is identical.
+ * @param {unknown} entry
+ */
+function preparedEvent(entry) {
+  if (entry === null || typeof entry !== "object") return undefined;
+  const own = preparedEvents.get(entry);
+  if (own) return own;
+  if (!Object.isFrozen(entry) || !isPlainRecord(entry)) return undefined;
+  const beat = Object.getOwnPropertyDescriptor(entry, "authoredBeat")?.value;
+  const prepared = beat !== null && typeof beat === "object" ? preparedEvents.get(beat) : undefined;
+  if (!prepared) return undefined;
+  const keys = Reflect.ownKeys(entry);
+  return keys.length === Reflect.ownKeys(prepared.entry).length && keys.every((key) => {
+    const next = Object.getOwnPropertyDescriptor(entry, key), known = Object.getOwnPropertyDescriptor(prepared.entry, key);
+    return next && known && next.enumerable && "value" in next && Object.is(next.value, known.value);
+  }) ? prepared : undefined;
+}
 
 /** Everything about the variant that an event is checked against. @param {DataRecord} variant */
 function eventVariantKey(variant) { return JSON.stringify([variant.variantId, variant.chartId, variant.mode, variant.rulesetId, variant.modifierIds]); }
@@ -3311,7 +3335,7 @@ function preparedConfigurationEvents(configuration) {
   const events = [];
   let key = null;
   for (const entry of entries) {
-    const prepared = entry !== null && typeof entry === "object" ? preparedEvents.get(entry) : undefined;
+    const prepared = preparedEvent(entry);
     if (!prepared || (key !== null && prepared.key !== key)) return null;
     key = prepared.key; events.push(prepared.event);
   }
