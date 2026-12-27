@@ -59,7 +59,7 @@ function outcomes(c) { return [...c.getObstacleOutcomes(), ...c.getHazardOutcome
 // Model-boundary feed fixture matching normal host source, not a collector E2E:
 // aerobeat-web-assembly-menu-integration/src/athlete-adaptive.js:199–217.
 // actual note tiers, Flow hazard contacts, and Boxing obstacle contacts. Boxing
-// contact has no gameplay score/combo consequence but DOES carry rating wall0.
+// contact breaks the combo and carries rating wall0 without adding a note miss.
 // Classic Flow obstacleOutcomes are not collected by that host (existing gap).
 function ratingFeed(c) {
   return [...c.getJudgements().map((j) => j.tier ?? j.result), ...c.getHazardOutcomes().filter((o) => o.result === "contact").map((o) => o.kind === "bomb" ? "bomb" : "wall"), ...c.getObstacleOutcomes().filter((o) => o.rulesetId.startsWith("boxing") && o.result === "contact").map(() => "wall")];
@@ -84,7 +84,8 @@ for (const rulesetId of boxingRulesets) {
       const c = ready(rulesetId, [wall(type)]);
       const [sx, sy] = !contact ? [1.5, 1] : type === "squat" ? [1.5, 0] : type === "weave_left" ? [3, 1] : [0, 1];
       for (const ms of [850, 950, 1050, 1150, 1250, 1350]) send(c, ms, sx, sy);
-      assert.deepEqual(outcomes(c).map((o) => [o.eventId, o.rulesetId, o.result, o.consequenceApplied]), [["wall", rulesetId, contact ? "contact" : "avoided", false]], "real continuous nose coverage determines exactly one consequence-free outcome");
+      assert.deepEqual(outcomes(c).map((o) => [o.eventId, o.rulesetId, o.result, o.consequenceApplied]), [["wall", rulesetId, contact ? "contact" : "avoided", contact]], "only a real contact breaks the streak");
+      assert.equal(c.getScorePartitions()[0]?.obstacleContacts ?? 0, contact ? 1 : 0);
       assert.equal(c.getHazardOutcomes().length, 0, "no duplicate hazard route");
       assert.deepEqual(c.getJudgements(), [], "Boxing obstacle must not create a note Miss or synthetic hit");
       assert.deepEqual(ratingFeed(c), contact ? ["wall"] : [], "Boxing dodge adds no rating miss; real contact retains one host wall0");

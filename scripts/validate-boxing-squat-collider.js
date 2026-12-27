@@ -144,7 +144,7 @@ const NOSE = Object.freeze({
   // Past the interval end: exactly one contact outcome for the boxing ruleset.
   send(c, 1400, outSx, outSy, "sqe-3");
   const outcomes = c.getObstacleOutcomes();
-  assert.deepEqual(outcomes.map((o) => [o.eventId, o.rulesetId, o.result, o.consequenceApplied]), [["sq-enter", "boxing_collider_v1", "contact", false]], "squat: enter+exit settles as one boxing_collider_v1 contact outcome");
+  assert.deepEqual(outcomes.map((o) => [o.eventId, o.rulesetId, o.result, o.consequenceApplied]), [["sq-enter", "boxing_collider_v1", "contact", true]], "squat: enter+exit settles as one boxing_collider_v1 contact outcome");
   assert.ok(typeof outcomes[0].firstContactTimelinePositionMs === "number" && Number.isFinite(outcomes[0].firstContactTimelinePositionMs), "squat: contact outcome carries a finite firstContactTimelinePositionMs");
 }
 

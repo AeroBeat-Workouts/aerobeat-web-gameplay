@@ -1975,12 +1975,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
    * normalized `gameplayGeometry` / `gridMask` as Flow obstacles. This mirrors
    * `evaluateFlowObstacles` nose tracking (continuous segment clipping,
    * occupied-obstacle enter/exit boundaries, and `obstacleOutcomes` emission
-   * with `rulesetId: "boxing_collider_v1"`). It is presentation-only: the
-   * obstacle checkpoint action itself is scored through `tryHit` in
-   * `judgeLiveEvents`, and a head collision applies no boxing score
-   * consequence (no combo break), so the assembly's hazard-contact derivation
-   * (obstacleOutcomes contact -> hazardContactActive) fires the same red edge
-   * vignette as Flow. The current frame's sample is scored BEFORE expired
+   * for the selected Boxing ruleset). As in Flow, contact breaks the streak
+   * without creating a note judgement. The current frame's sample is scored BEFORE expired
    * obstacles are finalized (flow-aligned ordering, see
    * evaluateFlowObstacles): a sample with songTimeMs >= intervalEnd extends
    * coverage to the interval end, so a fully covered safe pass finalizes as
@@ -2172,10 +2168,10 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         obstacleEpisodeOrdinal += 1; const episodeId = `${sessionId}:g${generation}:obstacle:${obstacleEpisodeOrdinal}`;
         const winner = [...entrants].sort((left, right) => compareCodePoints(left.eventId, right.eventId))[0];
         for (const entry of entrants) { const tracker = obstacleStates.get(entry.eventId); if (tracker && tracker.contactEpisodeId === null) tracker.contactEpisodeId = episodeId; }
-        // B12 (0.0.58): boxing head collisions are presentation-only — no
-        // score consequence (no combo break), so the outcome carries
-        // consequenceApplied false and applyObstacleConsequence is skipped.
-        if (!isBoxingColliderRuleset(variant?.rulesetId)) { const tracker = obstacleStates.get(winner.eventId); if (tracker) tracker.consequenceApplied = true; applyObstacleConsequence(); }
+        // One streak break per contact episode, even for overlapping walls.
+        const tracker = obstacleStates.get(winner.eventId);
+        if (tracker) tracker.consequenceApplied = true;
+        applyObstacleConsequence();
       }
       for (const entry of entrants) occupiedObstacleIds.add(entry.eventId);
       for (const entry of group) if (entry.kind === "exit") occupiedObstacleIds.delete(entry.eventId);

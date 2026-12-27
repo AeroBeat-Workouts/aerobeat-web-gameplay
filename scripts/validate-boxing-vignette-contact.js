@@ -89,6 +89,25 @@ function send(c, songMs, sx, sy, frameId) {
   c.advance({ timestampMs: songMs, clock: clock(songMs, true), input: input(songMs, sample), equipmentPoses: equipmentPosesForEvidence(sample) });
 }
 
+// A wall breaks an x8 Fever streak on entry, not at finalization or once per frame.
+{
+  const punches = Array.from({ length: 8 }, (_, i) => ({ ...keeperPunch(`hit-${i}`), centerTimestampMs: (i + 1) * 500 }));
+  const c = ready([...punches, weaveEvent("wall", 4200, 4500), keeperPunch()], "fever");
+  for (let ms = 50; ms <= 4200; ms += 50) send(c, ms, 2, 1.5);
+  const before = c.getSnapshot().scorePartitions[0];
+  assert.equal(before.combo, 8);
+  for (const ms of [4250, 4350, 4450]) {
+    send(c, ms, 0, 1.5);
+    const snapshot = c.getSnapshot();
+    assert.equal(snapshot.hazardContact.active, true, "keep the wall feedback active");
+    assert.equal(snapshot.scorePartitions[0].combo, 0, "break the Fever streak immediately");
+    assert.deepEqual(snapshot.scorePartitions[0], { ...before, combo: 0, obstacleContacts: 1 });
+  }
+  send(c, 4550, 2, 1.5);
+  assert.equal(c.getSnapshot().hazardContact.active, false);
+  assert.equal(c.getScorePartitions()[0].combo, 0);
+}
+
 // --- Real collision: nose enters the wall -> contact outcome + active hazardContact ---
 {
   const c = ready([weaveEvent("b12-wall", 1000, 1300), keeperPunch()], "b12-contact");
@@ -110,14 +129,13 @@ function send(c, songMs, sx, sy, frameId) {
   // Past the interval end: exactly one contact outcome for the boxing ruleset.
   send(c, 1400, 2, 1.5, "b12-3");
   const outcomes = c.getObstacleOutcomes();
-  assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["b12-wall", "boxing_collider_v1", "contact", false]], "wall contact settles as one boxing_collider_v1 obstacle outcome");
+  assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["b12-wall", "boxing_collider_v1", "contact", true]], "wall contact settles as one boxing_collider_v1 obstacle outcome");
   const outcome = outcomes[0];
   assert.ok(typeof outcome.firstContactTimelinePositionMs === "number" && Number.isFinite(outcome.firstContactTimelinePositionMs), "contact outcome carries a finite firstContactTimelinePositionMs for the assembly derivation");
   assert.ok(outcome.committedTimelinePositionMs >= 1300, "outcome committed at or after the interval end");
-  // Head contact is an obstacle outcome, not a note judgement. It applies no
-  // Boxing score/combo consequence (the host's Athlete Level policy is separate).
   assert.deepEqual(c.getJudgements(), [], "head contact never emits a note judgement");
-  assert.deepEqual(c.getScorePartitions(), [], "head contact alone cannot create a note score partition");
+  const { obstacleContacts, hits, misses, score } = c.getScorePartitions()[0];
+  assert.deepEqual([obstacleContacts, hits, misses, score], [1, 0, 0, 0]);
 }
 
 // --- No contact: nose never enters -> avoided/unevaluated outcome, hazardContact never activates ---
@@ -206,8 +224,8 @@ function send(c, songMs, sx, sy, frameId) {
   assert.equal(judgements.some(([id]) => id === "b12-scorable-wall"), false, "contact cannot add a second, false note judgement");
   assert.ok(judgements.some(([id, result]) => id === "b12-straight" && result === "hit"), "the punched note still scores hit");
   const partition = c.getScorePartitions()[0];
-  assert.equal(partition.obstacleContacts, 0, "the head collision adds no obstacleContacts (no combo break from collision)");
-  assert.deepEqual(c.getObstacleOutcomes().map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["b12-scorable-wall", "boxing_collider_v1", "contact", false]], "the collision still records a consequence-free contact outcome");
+  assert.deepEqual([partition.obstacleContacts, partition.combo], [1, 1], "the punch starts a new streak after contact");
+  assert.deepEqual(c.getObstacleOutcomes().map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["b12-scorable-wall", "boxing_collider_v1", "contact", true]], "the collision records one streak break");
 }
 
 // --- F4 (0.0.60): tracking freeze — walls stay live from a held (frozen) nose ---
@@ -254,14 +272,14 @@ function send(c, songMs, sx, sy, frameId) {
     send(c, 1300, 0, 1.5, "fzc-1");
     assert.equal(c.getSnapshot().session.state, "playing", "measured resume frame after the freeze is accepted");
     // Past the interval end: the wall finalizes as a single contact, firstContact
-    // preserved from the frozen tick, with no boxing score consequence. The session
+    // preserved from the frozen tick, with one streak break. The session
     // stays "playing" through the freeze and the resume above; once the wall
     // resolves (and the weave checkpoint's own window closes) the chart may settle
     // — matching the existing b12 blocks, which assert the outcome rather than a
     // terminal "playing" state after the wall resolves.
     send(c, 1450, 2, 1.5, "fzc-2");
     const outcomes = c.getObstacleOutcomes();
-    assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["fz-contact", "boxing_collider_v1", "contact", false]], "frozen-held-nose wall contact settles as one boxing_collider_v1 contact outcome");
+    assert.deepEqual(outcomes.map((outcome) => [outcome.eventId, outcome.rulesetId, outcome.result, outcome.consequenceApplied]), [["fz-contact", "boxing_collider_v1", "contact", true]], "frozen-held-nose wall contact settles as one boxing_collider_v1 contact outcome");
     const outcome = outcomes[0];
     assert.equal(outcome.firstContactTimelinePositionMs, afterFirst.sinceMs, "final firstContactTimelinePositionMs equals the once-set frozen first contact");
     assert.ok(typeof outcome.firstContactTimelinePositionMs === "number" && Number.isFinite(outcome.firstContactTimelinePositionMs), "contact outcome carries a finite firstContactTimelinePositionMs");
