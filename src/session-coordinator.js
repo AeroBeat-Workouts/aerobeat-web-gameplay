@@ -297,6 +297,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   const service = Object.freeze({
     configureContent,
+    prepareContentEvents,
     configureAuthoredModePlan,
     configureAuthoredHeadingPlan,
     configureKneeColliderSettings,
@@ -329,6 +330,23 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     destroy
   });
   return service;
+
+  /**
+   * Check and copy part of a chart ahead of configureContent, so a caller can spread the work over frames.
+   * Changes no session state. Returns the next index to prepare, or the chart length when done.
+   * @param {{selectedVariant: unknown, resolvedEvents: readonly unknown[]}} content @param {number} start @param {number} count
+   */
+  function prepareContentEvents(content, start, count) {
+    assertOpen();
+    const selectedVariant = normalizeVariant(content.selectedVariant), key = eventVariantKey(selectedVariant), entries = content.resolvedEvents;
+    const end = Math.min(entries.length, start + count);
+    for (let index = start; index < end; index += 1) {
+      const entry = entries[index];
+      // Only data that can never change may be reused later.
+      if (isDeepFrozen(entry)) preparedEvents.set(/** @type {object} */ (entry), { key, event: normalizeEvent(requireRecord(entry, "content_event_invalid"), selectedVariant) });
+    }
+    return end;
+  }
 
   /**
    * Exact purpose options optionally add recordedPlayReplay:true for visual_test
@@ -3091,10 +3109,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
 /** Normalize both ordinary and authored content through the identical existing boundary. @param {unknown} configuration */
 function normalizeContentConfiguration(configuration) {
-  const source = requireRecord(configuration, "content_configuration_invalid", 1500000);
+  const prepared = preparedConfigurationEvents(configuration);
+  const source = requireRecord(prepared ? { ...configuration, resolvedEvents: [] } : configuration, "content_configuration_invalid", 1500000);
   const nextPackageId = requireString(source.packageId, "content_package_invalid");
   const nextVariant = normalizeVariant(source.selectedVariant);
-  const nextEvents = normalizeEvents(source.resolvedEvents, nextVariant);
+  const nextEvents = prepared && prepared.key === eventVariantKey(nextVariant) ? collectEvents(prepared.events) : normalizeEvents(prepared ? requireRecord(configuration, "content_configuration_invalid", 1500000).resolvedEvents : source.resolvedEvents, nextVariant);
   const nextProfileIdentity = source.profileIdentity === undefined ? defaultProfileIdentity() : normalizeProfile(source.profileIdentity);
   const nextScoringSettings = source.scoringSettings === undefined ? defaultScoringSettings() : normalizeScoringSettings(source.scoringSettings);
   const nextFlowColliderSettings = normalizeFlowColliderSettings(source.flowColliderSettings, nextVariant);
@@ -3229,33 +3248,73 @@ function requireClonedRecord(value, code) {
 /** Every caller passes events from a configuration that requireRecord already copied and froze, so nothing is copied again. @param {unknown} value @param {DataRecord} selectedVariant @returns {readonly DataRecord[]} */
 function normalizeEvents(value, selectedVariant) {
   if (!Array.isArray(value) || value.length > 100000) throw gameplayError("content_events_invalid", "Resolved events must be a bounded array");
+  return collectEvents(value.map((entry) => normalizeEvent(entry, selectedVariant)));
+}
+
+/** One event of an already copied and frozen configuration. @param {unknown} entry @param {DataRecord} selectedVariant @returns {DataRecord} */
+function normalizeEvent(entry, selectedVariant) {
+  const envelope = requireClonedRecord(entry, "content_event_invalid");
+  if (envelope.schema !== "aerobeat/resolved_content_event" || envelope.version !== 3) throw gameplayError("content_event_invalid", "Resolved content events must use version 3");
+  const authoredBeat = envelope.authoredBeat === undefined || envelope.authoredBeat === null ? null : requireClonedRecord(envelope.authoredBeat, "authored_beat_invalid");
+  if (authoredBeat !== null && ["centerTimestampMs", "intervalStartTimestampMs", "intervalEndTimestampMs", "endTimestampMs"].some((key) => Object.hasOwn(authoredBeat, key))) throw gameplayError("authored_beat_invalid", "Authored beats cannot own resolved timestamps");
+  const eventId = requireString(envelope.eventId, "event_id_invalid");
+  if (authoredBeat?.eventId !== undefined && authoredBeat.eventId !== eventId) throw gameplayError("event_id_mismatch", "Resolved and authored event IDs must agree");
+  const centerTimestampMs = requireNonNegativeNumber(envelope.centerTimestampMs, "event_timestamp_invalid");
+  const variantId = envelope.variantId === undefined ? selectedVariant.variantId : requireString(envelope.variantId, "variant_id_invalid");
+  const chartId = envelope.chartId === undefined ? selectedVariant.chartId : requireString(envelope.chartId, "chart_id_invalid");
+  if (variantId !== selectedVariant.variantId || chartId !== selectedVariant.chartId) throw gameplayError("event_variant_mismatch", "Resolved events must belong to the selected variant and chart");
+  if (isKneeHandAction(String(envelope.type)) && (envelope.variantId === undefined || envelope.chartId === undefined)) throw gameplayError("event_variant_mismatch", "Timed knee drops require explicit selected chart and variant binding");
+  const event = Object.freeze({ ...envelope, ...(authoredBeat ?? {}), authoredBeat, eventId, centerTimestampMs, variantId, chartId });
+  validateEventForVariant(event, selectedVariant);
+  return event;
+}
+
+/** Checks across the whole chart, then sorts it. @param {readonly DataRecord[]} normalized @returns {readonly DataRecord[]} */
+function collectEvents(normalized) {
   const ids = new Set();
   const lineageOwners = new Set();
-  const result = value.map((entry) => {
-    const envelope = requireClonedRecord(entry, "content_event_invalid");
-    if (envelope.schema !== "aerobeat/resolved_content_event" || envelope.version !== 3) throw gameplayError("content_event_invalid", "Resolved content events must use version 3");
-    const authoredBeat = envelope.authoredBeat === undefined || envelope.authoredBeat === null ? null : requireClonedRecord(envelope.authoredBeat, "authored_beat_invalid");
-    if (authoredBeat !== null && ["centerTimestampMs", "intervalStartTimestampMs", "intervalEndTimestampMs", "endTimestampMs"].some((key) => Object.hasOwn(authoredBeat, key))) throw gameplayError("authored_beat_invalid", "Authored beats cannot own resolved timestamps");
-    const eventId = requireString(envelope.eventId, "event_id_invalid");
-    if (ids.has(eventId)) throw gameplayError("event_id_duplicate", "Resolved event IDs must be unique");
-    ids.add(eventId);
-    if (authoredBeat?.eventId !== undefined && authoredBeat.eventId !== eventId) throw gameplayError("event_id_mismatch", "Resolved and authored event IDs must agree");
-    const centerTimestampMs = requireNonNegativeNumber(envelope.centerTimestampMs, "event_timestamp_invalid");
-    const variantId = envelope.variantId === undefined ? selectedVariant.variantId : requireString(envelope.variantId, "variant_id_invalid");
-    const chartId = envelope.chartId === undefined ? selectedVariant.chartId : requireString(envelope.chartId, "chart_id_invalid");
-    if (variantId !== selectedVariant.variantId || chartId !== selectedVariant.chartId) throw gameplayError("event_variant_mismatch", "Resolved events must belong to the selected variant and chart");
-    if (isKneeHandAction(String(envelope.type)) && (envelope.variantId === undefined || envelope.chartId === undefined)) throw gameplayError("event_variant_mismatch", "Timed knee drops require explicit selected chart and variant binding");
-    const event = Object.freeze({ ...envelope, ...(authoredBeat ?? {}), authoredBeat, eventId, centerTimestampMs, variantId, chartId });
-    validateEventForVariant(event, selectedVariant);
+  const result = [...normalized];
+  for (const event of result) {
+    if (ids.has(event.eventId)) throw gameplayError("event_id_duplicate", "Resolved event IDs must be unique");
+    ids.add(event.eventId);
     for (const sourceId of lineageIds(event)) {
       if (lineageOwners.has(sourceId)) throw gameplayError("event_lineage_invalid", "Source lineage IDs must have one event owner");
       lineageOwners.add(sourceId);
     }
-    return event;
-  });
+  }
   if (result.filter((event) => event.type === "obstacle" || event.type === "squat" || event.type === "weave_left" || event.type === "weave_right").length > maximumObstaclesPerChart) throw gameplayError("event_obstacle_limit_exceeded", "Obstacle count exceeds the gameplay limit");
   result.sort(eventOrder);
   return Object.freeze(result);
+}
+
+/** Events checked ahead by prepareContentEvents, by source event. @type {WeakMap<object, {key: string, event: DataRecord}>} */
+const preparedEvents = new WeakMap();
+
+/** Everything about the variant that an event is checked against. @param {DataRecord} variant */
+function eventVariantKey(variant) { return JSON.stringify([variant.variantId, variant.chartId, variant.mode, variant.rulesetId, variant.modifierIds]); }
+
+/** @param {unknown} value @returns {boolean} */
+function isDeepFrozen(value) {
+  if (value === null || typeof value !== "object") return true;
+  if (!Object.isFrozen(value)) return false;
+  return Reflect.ownKeys(value).every((key) => { const descriptor = Object.getOwnPropertyDescriptor(value, key); return Boolean(descriptor && "value" in descriptor && isDeepFrozen(descriptor.value)); });
+}
+
+/** The chart's prepared events, or null unless every one was prepared for the same variant. @param {unknown} configuration */
+function preparedConfigurationEvents(configuration) {
+  if (!isPlainRecord(configuration)) return null;
+  const keys = Reflect.ownKeys(configuration);
+  if (keys.some((key) => !("value" in /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(configuration, key))))) return null;
+  const entries = configuration.resolvedEvents;
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > 100000) return null;
+  const events = [];
+  let key = null;
+  for (const entry of entries) {
+    const prepared = entry !== null && typeof entry === "object" ? preparedEvents.get(entry) : undefined;
+    if (!prepared || (key !== null && prepared.key !== key)) return null;
+    key = prepared.key; events.push(prepared.event);
+  }
+  return { key, events };
 }
 
 /** @param {DataRecord} event @param {DataRecord} selectedVariant */

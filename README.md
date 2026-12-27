@@ -64,6 +64,7 @@ Coordinator operations:
 - `advance({ timestampMs, clock, input?, lease?, interaction?, equipmentPoses? })`
 - `synchronizePausedClock({ timestampMs, clock })` / `seekTo(timestampMs)`
 - `applyFutureContent(configuration)` (paused only)
+- `prepareContentEvents({ selectedVariant, resolvedEvents }, start, count)` checks part of a chart ahead of `configureContent`, so the work can be spread over frames; it changes no session state and only reuses deeply frozen events
 - `applyLiveChartSwap({ packageId, selectedVariant, resolvedEvents, switchAtMs, spawnLeadMs })` (see "Live chart swaps")
 - `setActiveEventIds(ids)` / `setLeaseSnapshot(snapshot)`
 - `stop(timestampMs)` / `reset(timestampMs?)` / `destroy()`
