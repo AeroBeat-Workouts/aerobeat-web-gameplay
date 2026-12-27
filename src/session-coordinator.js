@@ -3226,15 +3226,15 @@ function requireClonedRecord(value, code) {
   return /** @type {DataRecord} */ (value);
 }
 
-/** @param {unknown} value @param {DataRecord} selectedVariant @returns {readonly DataRecord[]} */
+/** Every caller passes events from a configuration that requireRecord already copied and froze, so nothing is copied again. @param {unknown} value @param {DataRecord} selectedVariant @returns {readonly DataRecord[]} */
 function normalizeEvents(value, selectedVariant) {
   if (!Array.isArray(value) || value.length > 100000) throw gameplayError("content_events_invalid", "Resolved events must be a bounded array");
   const ids = new Set();
   const lineageOwners = new Set();
   const result = value.map((entry) => {
-    const envelope = requireRecord(entry, "content_event_invalid");
+    const envelope = requireClonedRecord(entry, "content_event_invalid");
     if (envelope.schema !== "aerobeat/resolved_content_event" || envelope.version !== 3) throw gameplayError("content_event_invalid", "Resolved content events must use version 3");
-    const authoredBeat = envelope.authoredBeat === undefined || envelope.authoredBeat === null ? null : requireRecord(envelope.authoredBeat, "authored_beat_invalid");
+    const authoredBeat = envelope.authoredBeat === undefined || envelope.authoredBeat === null ? null : requireClonedRecord(envelope.authoredBeat, "authored_beat_invalid");
     if (authoredBeat !== null && ["centerTimestampMs", "intervalStartTimestampMs", "intervalEndTimestampMs", "endTimestampMs"].some((key) => Object.hasOwn(authoredBeat, key))) throw gameplayError("authored_beat_invalid", "Authored beats cannot own resolved timestamps");
     const eventId = requireString(envelope.eventId, "event_id_invalid");
     if (ids.has(eventId)) throw gameplayError("event_id_duplicate", "Resolved event IDs must be unique");
@@ -3266,7 +3266,7 @@ function validateEventForVariant(event, selectedVariant) {
     if (!((selectedVariant.mode === "flow" && selectedVariant.rulesetId === FLOW_COLLIDER_RULESET) || (selectedVariant.mode === "boxing" && isBoxingColliderRuleset(selectedVariant.rulesetId) && selectedVariant.rulesetId !== BOXING_KNEE_RULESET)) || !selectedVariant.modifierIds.includes("knee_drop_upper_body_v1")) throw gameplayError("knee_hand_variant_invalid", "Knee drops require Flow or Boxing colliders and the upper-body knee modifier");
     if (event.authoredBeat !== null) throw gameplayError("knee_hand_event_invalid", "Timed knee drops cannot contain an authored beat");
     const side = type === "knee_drop_left" ? "left" : "right";
-    const placement = requireRecord(event.placement, "knee_hand_placement_invalid");
+    const placement = requireClonedRecord(event.placement, "knee_hand_placement_invalid");
     if (event.endpointSide !== side || placement.kind !== "calibrated_upper_reach" || placement.side !== side || Reflect.ownKeys(placement).length !== 2) throw gameplayError("knee_hand_placement_invalid", "Knee drop endpoint must match calibrated upper reach side");
     const config = kneeHandConfiguration(event);
     if (event.centerTimestampMs !== config.phases.contactMs || config.phases.prepareStartMs < 0) throw gameplayError("knee_hand_timing_invalid", "Knee drop center must equal its resolved contact time with nonnegative preparation");
@@ -3290,20 +3290,20 @@ function validateEventForVariant(event, selectedVariant) {
     if (event.modifier === "crossed_guard" || (Array.isArray(event.runtimeModifiers) && event.runtimeModifiers.includes("crossed_guard"))) throw gameplayError("event_modifier_invalid", "Boxing event uses an unsupported modifier");
     if (action === "guard") validateGuardTarget(event);
     if (isBoxingColliderRuleset(selectedVariant.rulesetId)) {
-      if (PUNCH_ACTIONS.includes(action)) { const target = requireRecord(event.spatialTarget, "spatial_target_invalid"); requireGridCell(target.targetCell, "spatial_target_invalid"); }
+      if (PUNCH_ACTIONS.includes(action)) { const target = requireClonedRecord(event.spatialTarget, "spatial_target_invalid"); requireGridCell(target.targetCell, "spatial_target_invalid"); }
       else if (action !== "guard" && event.checkpoint !== undefined) {
-        const checkpoint = requireRecord(event.checkpoint, "checkpoint_invalid");
+        const checkpoint = requireClonedRecord(event.checkpoint, "checkpoint_invalid");
         if (checkpoint.kind !== "instantaneous" || typeof checkpoint.timingWindowMs !== "number") throw gameplayError("checkpoint_invalid", "Boxing Collider checkpoints must be instantaneous with a timing window");
       }
     } else if (selectedVariant.rulesetId === "boxing_spatial_grid_v1") {
       if (PUNCH_ACTIONS.includes(action)) {
-        const target = requireRecord(event.spatialTarget, "spatial_target_invalid");
+        const target = requireClonedRecord(event.spatialTarget, "spatial_target_invalid");
         requireGridCell(target.targetCell, "spatial_target_invalid");
         if (!Array.isArray(target.acceptedSubcells) || target.acceptedSubcells.length > 48 || target.acceptedSubcells.some((entry) => !Number.isInteger(entry) || entry < 0 || entry > 47)) throw gameplayError("spatial_target_invalid", "Spatial accepted subcells are invalid");
         if (target.sourceCell !== undefined && (!Number.isInteger(target.sourceCell) || Number(target.sourceCell) < -1 || Number(target.sourceCell) > 11)) throw gameplayError("spatial_target_invalid", "Spatial source cell must be the explicit -1 sentinel or a 4x3 grid cell");
         if (target.entryDirection !== undefined && cardinalDirectionName(target.entryDirection) === null) throw gameplayError("spatial_target_invalid", "Spatial entry direction is invalid");
       } else if (action !== "guard") {
-        const checkpoint = requireRecord(event.checkpoint, "checkpoint_invalid");
+        const checkpoint = requireClonedRecord(event.checkpoint, "checkpoint_invalid");
         if (!Array.isArray(checkpoint.noseSafeCells) || checkpoint.noseSafeCells.length > 12 || checkpoint.noseSafeCells.some((entry) => !Number.isInteger(entry) || entry < 0 || entry > 11)) throw gameplayError("checkpoint_invalid", "Checkpoint nose-safe cells are invalid");
       }
     }
@@ -3316,7 +3316,7 @@ function validateEventForVariant(event, selectedVariant) {
 
 /** @param {DataRecord} event */
 function validateGuardTarget(event) {
-  const target = requireRecord(event.guardTarget, "guard_target_invalid");
+  const target = requireClonedRecord(event.guardTarget, "guard_target_invalid");
   const leftCell = requireGridCell(target.leftCell, "guard_target_invalid");
   const rightCell = requireGridCell(target.rightCell, "guard_target_invalid");
   if (Object.hasOwn(target, "crossed") || leftCell % 4 > 1 || rightCell % 4 < 2) throw gameplayError("guard_target_invalid", "Guards require unflagged same-side wrist targets");
@@ -3327,7 +3327,7 @@ function validateBoxingObstacle(event) {
   validateFlowInterval(event, "event_boxing_obstacle_invalid");
   if (!isObstacleSourceGeometry(event.sourceGeometry) || !isObstacleGameplayGeometry(event.gameplayGeometry) || !isObstacleGridMask(event.gridMask, /** @type {import("@aerobeat/web-contracts/obstacle-contracts").AeroObstacleGameplayGeometry} */ (event.gameplayGeometry))) throw gameplayError("event_boxing_obstacle_invalid", "Boxing obstacle source evidence, normalized gameplay geometry, and derived mask must agree");
   if (!sameNumberArray(event.blockedCells, event.gridMask) || obstacleActionForCells(/** @type {readonly number[]} */ (event.gridMask)) !== event.type) throw gameplayError("event_boxing_obstacle_invalid", "Boxing action and blocked cells must exactly match the normalized derived mask");
-  const checkpoint = requireRecord(event.checkpoint, "event_boxing_obstacle_invalid");
+  const checkpoint = requireClonedRecord(event.checkpoint, "event_boxing_obstacle_invalid");
   const blocked = /** @type {readonly number[]} */ (event.gridMask);
   const expectedSafeCells = Array.from({ length: 12 }, (_, cell) => cell).filter((cell) => !blocked.includes(cell));
   if (checkpoint.kind !== "instantaneous" || !sameNumberArray(checkpoint.noseSafeCells, expectedSafeCells)) throw gameplayError("event_boxing_obstacle_invalid", "Boxing checkpoint must retain the exact instantaneous normalized safe-cell complement");
@@ -3378,7 +3378,7 @@ function validateFlowInterval(event, code) {
   if (endTimestampMs > 86_400_000) throw gameplayError(code, "Flow interval end timestamp cannot exceed 24 hours");
   if (startTimestampMs !== Number(event.centerTimestampMs) || endTimestampMs <= startTimestampMs) throw gameplayError(code, "Flow interval timestamps must have positive duration and start at center");
   if (!canonicalEnvelope) return;
-  const authoredBeat = requireRecord(event.authoredBeat, code);
+  const authoredBeat = requireClonedRecord(event.authoredBeat, code);
   const startBeat = requireNonNegativeNumber(authoredBeat.start, code);
   const endBeat = requireNonNegativeNumber(authoredBeat.end, code);
   if (endBeat <= startBeat) throw gameplayError(code, "Flow authored interval requires positive duration");
