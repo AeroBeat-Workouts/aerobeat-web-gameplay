@@ -118,8 +118,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   let generation = 0;
   let state = /** @type {AeroGameplaySessionState} */ ("idle");
   let sessionPurpose = /** @type {AeroGameplaySessionPurpose} */ ("play");
-  /** Gameplay input source for the run: the webcam, or VR controllers (camera-free Play). */
-  let sessionInputKind = /** @type {"camera" | "xr"} */ ("camera");
+  /** Pointer Play uses flat scoring without a camera lease. */
+  let sessionInputKind = /** @type {"camera" | "xr" | "pointer"} */ ("camera");
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. The punch check looks back 200 ms: Derrick's straights peak 165-245 ms before the glove meets the target, by then already pulling back (5ovqk). */
   const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35,
 xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
@@ -688,7 +688,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       generation += 1;
       clearRunTruth();
       sessionPurpose = nextPurpose;
-      sessionInputKind = request?.input === "xr" ? "xr" : "camera";
+      sessionInputKind = isGameplaySessionStartRequest(request) ? request.input ?? "camera" : "camera";
       pauseReason = null;
       if (nextPurpose === "visual_test") {
         calibrationId = null;
@@ -1662,7 +1662,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
   /** @param {DataRecord | null} candidate */
   function hasRequiredLeaseSnapshot(candidate) {
     if (!candidate || !instanceId) return true;
-    return candidate.ownerInstanceId === instanceId && candidate.state === "owned" && Array.isArray(candidate.resources) && candidate.resources.includes("audio") && (sessionPurpose === "visual_test" || sessionInputKind === "xr" || candidate.resources.includes("camera"));
+    return candidate.ownerInstanceId === instanceId && candidate.state === "owned" && Array.isArray(candidate.resources) && candidate.resources.includes("audio") && (sessionPurpose === "visual_test" || sessionInputKind === "xr" || sessionInputKind === "pointer" || candidate.resources.includes("camera"));
   }
   function hasRequiredLease() { return hasRequiredLeaseSnapshot(leaseSnapshot); }
 

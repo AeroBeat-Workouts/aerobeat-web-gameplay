@@ -1628,6 +1628,13 @@ for (const [label, wristX, timeMs] of [
   const webcam = createAeroGameplaySessionCoordinator({ sessionId: "xr-lease-webcam", instanceId: "game-a" });
   webcam.configureContent(config([])); webcam.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) }); webcam.setLeaseSnapshot(audioOnly);
   assert.deepEqual(webcam.requestStart(1, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play" }), { accepted: false, reason: "media_lease_unavailable" });
+  const pointer = createAeroGameplaySessionCoordinator({ sessionId: "pointer-lease", instanceId: "game-a" });
+  pointer.configureContent(config([])); pointer.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) }); pointer.setLeaseSnapshot(audioOnly);
+  const pointerStart = { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "pointer" };
+  assert.notEqual(pointer.requestStart(1, pointerStart).reason, "media_lease_unavailable");
+  assert.equal(pointer.getSnapshot().session.purpose, "play");
+  pointer.setLeaseSnapshot({ ...audioOnly, ownerInstanceId: "other" });
+  assert.equal(pointer.requestStart(2, pointerStart).reason, "media_lease_unavailable");
   const xr = createAeroGameplaySessionCoordinator({ sessionId: "xr-lease-xr", instanceId: "game-a" });
   xr.configureContent(config([])); xr.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) }); xr.setLeaseSnapshot(audioOnly);
   const started = xr.requestStart(1, { schema: "aerobeat/gameplay_session_start", version: 1, purpose: "play", input: "xr" });
