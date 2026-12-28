@@ -2604,7 +2604,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     const evaluationLeftPoseHistory = evaluationPoseHistoryForRole("left_wrist", left);
     const evaluationRightPoseHistory = evaluationPoseHistoryForRole("right_wrist", right);
     /** @type {{event:DataRecord,evidence:ColliderSample,contactMs:number,hand:"left"|"right",hitDepthHalf:"front"|"back"}[]} */ const candidates = [];
-    /** @type {{event:DataRecord,evidence:ColliderSample,contactMs:number,leftContact:boolean,rightContact:boolean,hitDepthHalf:"front"|"back"}[]} */ const guardCandidates = [];
+    /** @type {{event:DataRecord,contactMs:number,hitDepthHalf:"front"|"back"}[]} */ const guardCandidates = [];
     // Only notes and guards whose window can reach the pose histories are visited.
     const [fromMs, toMs] = noteWindowBounds(evaluationLeftPoseHistory, evaluationRightPoseHistory);
     for (let index = firstEventIndexAtOrAfter(fromMs); index < events.length; index += 1) {
@@ -2637,20 +2637,25 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       } else if (action === "guard") {
         const target = /** @type {DataRecord | undefined} */ (event.guardTarget);
         if (!target) continue;
-        // Exact skip: a guard needs both hands' swept contacts, and either test returns null here.
-        const guardWindowMs = Number(boxingColliderSettings.timingWindowMs);
-        if (sweptBoxingWindowMissesHistory(evaluationLeftPoseHistory, Number(event.centerTimestampMs), guardWindowMs) || sweptBoxingWindowMissesHistory(evaluationRightPoseHistory, Number(event.centerTimestampMs), guardWindowMs)) continue;
-        const leftCell = Number(target.leftCell); const rightCell = Number(target.rightCell);
-        const leftTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(leftCell, "guard", reach), ...(sessionInputKind === "xr" ? {} : { halfDepth: webcamBoxingTargetHalfDepthWu(guardWindowMs) }) });
-        const rightTarget = Object.freeze({ centerTimestampMs: Number(event.centerTimestampMs), ...boxingTargetCenter(rightCell, "guard", reach), ...(sessionInputKind === "xr" ? {} : { halfDepth: webcamBoxingTargetHalfDepthWu(guardWindowMs) }) });
+        // Require every chart-selected glove, never just whichever wrist is visible.
         const windowMs = Number(boxingColliderSettings.timingWindowMs);
-        const volume = colliderVolumeSettings(boxingColliderSettings);
-        // Guard poses use each role's exact resolved glove hull, swept across
-        // the window (time-based, same semantics as the punch branch).
-        const leftSwept = left !== null && !seedLeftOnly ? sweptGloveObbContactsBoxingTarget(leftTarget, evaluationLeftPoseHistory, windowMs, volume, null, frameReprojector(), event) : null;
-        const rightSwept = right !== null && !seedRightOnly ? sweptGloveObbContactsBoxingTarget(rightTarget, evaluationRightPoseHistory, windowMs, volume, null, frameReprojector(), event) : null;
-        if (leftSwept === null || rightSwept === null) continue;
-        guardCandidates.push({ event, evidence: validSample, contactMs: Math.max(leftSwept.firstContactMs, rightSwept.firstContactMs), leftContact: true, rightContact: true, hitDepthHalf: leftSwept.hitDepthHalf === "front" && rightSwept.hitDepthHalf === "front" ? "front" : "back" });
+        const centerTimestampMs = Number(event.centerTimestampMs);
+        let contactMs = -Infinity;
+        let allFront = true;
+        const guarded = requiredEquipmentRoles().every(role => {
+          const isLeft = role === "left_wrist";
+          if (isLeft ? left === null || seedLeftOnly : right === null || seedRightOnly) return false;
+          const history = isLeft ? evaluationLeftPoseHistory : evaluationRightPoseHistory;
+          if (sweptBoxingWindowMissesHistory(history, centerTimestampMs, windowMs)) return false;
+          const cell = Number(isLeft ? target.leftCell : target.rightCell);
+          const shield = Object.freeze({ centerTimestampMs, ...boxingTargetCenter(cell, "guard", reach), ...(sessionInputKind === "xr" ? {} : { halfDepth: webcamBoxingTargetHalfDepthWu(windowMs) }) });
+          const swept = sweptGloveObbContactsBoxingTarget(shield, history, windowMs, colliderVolumeSettings(boxingColliderSettings), null, frameReprojector(), event);
+          if (!swept) return false;
+          contactMs = Math.max(contactMs, swept.firstContactMs);
+          allFront &&= swept.hitDepthHalf === "front";
+          return true;
+        });
+        if (guarded) guardCandidates.push({ event, contactMs, hitDepthHalf: allFront ? "front" : "back" });
       }
     }
     /** @type {typeof candidates} */ const accepted = [];
@@ -2725,7 +2730,8 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
    */
   function evaluateBoxingColliderGestureFrames() {
     if (latestEvidence === null || lastInput === null) return;
-    const gesture = guardGestureFromEvidence(/** @type {DataRecord} */ (latestEvidence));
+    const roles = requiredEquipmentRoles();
+    const gesture = guardGestureFromEvidence(/** @type {DataRecord} */ (latestEvidence), undefined, roles.length === 1 ? roles[0] : undefined);
     if (gesture !== true) return;
     for (const event of events) {
       if (!productionEventEligible(event) || judgedIds.has(String(event.eventId))) continue;

@@ -43,9 +43,11 @@ const input = (measured, latest, overrides = {}) => ({ sourceIdentity: overrides
 const config = (events, boxingColliderSettings) => ({ packageId: "package", selectedVariant: variant(), resolvedEvents: events, profileIdentity: { schema: "aerobeat/prototype_tuning_identity", version: 1, profileId: "profile", profileVersion: "1", contentHash: HASH, class: "between_run_ruleset", regenerationRequired: false }, ...(boxingColliderSettings ? { boxingColliderSettings } : {}) });
 const clock = (ms, playing) => ({ contextTimeSeconds: ms / 1000, positionSeconds: ms / 1000, playing });
 let runSeq = 0;
-function ready(events, boxingColliderSettings, startRequest) {
+function ready(events, boxingColliderSettings, startRequest, modifierIds = []) {
   const c = createAeroGameplaySessionCoordinator({ sessionId: `boxing-collider-${++runSeq}`, countdownStepMs: 1 });
-  c.configureContent(config(events, boxingColliderSettings));
+  const content = config(events, boxingColliderSettings);
+  content.selectedVariant.modifierIds = modifierIds;
+  c.configureContent(content);
   c.advance({ timestampMs: 0, clock: clock(0, false), input: input(0, null) });
   assert.equal(c.requestStart(0, startRequest).accepted, true);
   c.advance({ timestampMs: 1, clock: clock(0, false) });
@@ -681,6 +683,19 @@ assert.throws(()=>ready([{schema:"aerobeat/resolved_content_event",version:3,eve
     leftWrist: poseAnchor("left_wrist", 0, 0.4, 0.42),
     rightWrist: poseAnchor("right_wrist", 0, 0.6, 0.42)
   });
+  for (const hand of ["left", "right"]) for (const guardCountMode of ["collision", "gesture"]) {
+    for (const activeContact of [true, false]) {
+      const c = ready([guardBeat()], settings({ guardCountMode }), undefined, [`one_handed_${hand}`]);
+      const leftContact = (hand === "left") === activeContact;
+      for (const ms of [1000, 1181]) {
+        const sample = evidence(`single-${ms}`, ms, leftContact ? [1, 1] : [0, 0], leftContact ? [3, 0] : [2, 1], [1.5, 1]);
+        const equipmentPoses = equipmentPosesForEvidence(sample).filter(p => p.role === `${hand}_wrist`);
+        if (activeContact) sample.anchors = sample.anchors.filter(a => !a.anchor.startsWith(hand === "left" ? "right_" : "left_"));
+        c.advance({ timestampMs: ms, clock: clock(ms, true), input: input(ms, sample), equipmentPoses });
+      }
+      assert.deepEqual(c.getJudgements().map(j => j.result), [activeContact ? "hit" : "miss"], `${guardCountMode} ${hand} active contact=${activeContact}`);
+    }
+  }
   const gIn = ready([guardBeat()], gestureConfig);
   gestureSend(gIn, 1000, raisedGuardPose);
   assert.deepEqual(judgementsAt(gIn), [["gg", "hit", []]], "gesture inside the checkpoint window counts");

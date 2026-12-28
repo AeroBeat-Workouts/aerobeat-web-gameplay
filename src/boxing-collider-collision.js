@@ -247,11 +247,19 @@ export function measuredGuardAnchor(evidence, anchorName) {
  *
  * @param {DataRecord | null} evidence
  * @param {GuardGestureConfig} [config]
+ * @param {"left_wrist" | "right_wrist"} [singleRole] Chart-selected wrist; no pair separation applies.
  * @returns {boolean | null}
  */
-export function guardGestureFromEvidence(evidence, config = defaultGuardGestureConfig) {
+export function guardGestureFromEvidence(evidence, config = defaultGuardGestureConfig, singleRole) {
   if (evidence === null || typeof evidence !== "object") return null;
   if (evidence.provenance !== "measured" || !Array.isArray(evidence.anchors) || typeof evidence.calibrationId !== "string") return null;
+  if (singleRole) {
+    const wrist = measuredGuardAnchor(evidence, singleRole);
+    const elbow = measuredGuardAnchor(evidence, singleRole === "left_wrist" ? "left_elbow" : "right_elbow");
+    const nose = measuredGuardAnchor(evidence, "nose");
+    return config.enabled && wrist !== null && elbow !== null && nose !== null && wrist.y <= elbow.y &&
+      Math.hypot(wrist.x - nose.x, wrist.y - nose.y) <= config.maxWristNoseDistance;
+  }
   return guardGestureSatisfied({
     leftWrist: measuredGuardAnchor(/** @type {DataRecord} */ (evidence), "left_wrist"),
     rightWrist: measuredGuardAnchor(/** @type {DataRecord} */ (evidence), "right_wrist"),
