@@ -8,7 +8,7 @@ export { boxingTargetHeightWorldY, boxingAuthoredDirection, boxingHookInwardShar
 export { createKneeHandSequenceConfig, createKneeHandSequenceState, advanceKneeHandSequence, getKneeHandSequenceView } from "./knee-hand-sequence.js";
 export { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity, kneePadContactsBoxingTarget, kneePadRadiusWu } from "./knee-collider-collision.js";
 export { effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, equipmentPoseContractsCommit, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget } from "./equipment-pose-collision.js";
-export { athleteRatingConstants, athleteRatingKeys, athleteScore, blendScore, createDifficultyController, expectedHitRate, inflateIdle, newRating, sectionResult, songSummary, targetLevel, updateRating } from "./athlete-rating.js";
+export { athleteRatingConstants, athleteRatingKeys, athleteScore, blendScore, createDifficultyController, expectedHitRate, guardSongRating, inflateIdle, newRating, sectionResult, songSummary, targetLevel, updateRating } from "./athlete-rating.js";
 export { chartSeamEventType, chartSeamGridToleranceMs, chartSeamRules, findChartSeam, renameSplicedEvent, spliceChartEvents } from "./chart-seam.js";
 export { canonicalPrototypeProfileJson, createAeroPrototypeProfileRegistry, sha256PrototypeProfileHex } from "./prototype-profile-registry.js";
 

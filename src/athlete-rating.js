@@ -93,7 +93,13 @@ export const athleteRatingConstants = Object.freeze({
   settleSections: 2,
   stopBelowSessionBest: 0.1,
   scoreFloorStars: 1.5,
-  scoreSpanStars: 5
+  scoreSpanStars: 5,
+  /** bfbg.49: R never falls below Easy (a near-zero test song once drove a real athlete below 0). */
+  ratingFloor: 2,
+  /** bfbg.49: a song under 25% weighted hits (a deliberate fail test or lost tracking) leaves the rating unchanged. */
+  skipSongBelow: 0.25,
+  /** bfbg.49: one song can lower R by at most half a star; there is no cap upward. */
+  maxSongDrop: 0.5
 });
 
 const C = athleteRatingConstants;
@@ -145,6 +151,7 @@ export function newRating() {
  * Elo-style update after one counted section:
  * `R += K · (s − expected(R, stars)) · min(1, notes/16)`, `K = 0.15 + 0.6·σ/1.5`,
  * halved after 30 session minutes; σ shrinks 7% per section down to 0.25.
+ * R never falls below `ratingFloor` (Easy, 2).
  * @param {AthleteRating} rating
  * @param {AthleteRatedSection | null} section
  * @param {{ readonly sessionMinutes: number }} context
@@ -163,10 +170,29 @@ export function updateRating(rating, section, context) {
   const k = (C.kBase + C.kSpan * current.sigma / C.newSigma) * lateFactor;
   const delta = k * (section.s - expectedHitRate(current.R, section.stars)) * Math.min(1, section.notes / C.fullWeightNotes);
   return Object.freeze({
-    R: current.R + delta,
+    R: Math.max(C.ratingFloor, current.R + delta),
     sigma: Math.max(C.sigmaFloor, current.sigma * (1 - C.sigmaShrink)),
     sections: current.sections + 1
   });
+}
+
+/**
+ * Song-level guards on a finished song's rating (bfbg.49), applied after its sections:
+ * a song whose counted sections hit under 25% (note-weighted) leaves the rating exactly as it
+ * started; otherwise the song lowers R by at most 0.5 (no cap upward) and never below Easy.
+ * The game and the server apply the same rule to the same counted sections.
+ * @param {AthleteRating} start rating when the song started (after idle inflation)
+ * @param {AthleteRating} end rating after every counted section
+ * @param {readonly { readonly notes: number, readonly s: number }[]} sections the song's counted sections
+ * @returns {AthleteRating}
+ */
+export function guardSongRating(start, end, sections) {
+  const before = validRating(start), after = validRating(end);
+  let notes = 0, weighted = 0;
+  for (const section of sections) { notes += section.notes; weighted += section.s * section.notes; }
+  if (notes > 0 && weighted / notes < C.skipSongBelow) return before;
+  const R = Math.max(C.ratingFloor, before.R + Math.max(after.R - before.R, -C.maxSongDrop));
+  return R === after.R ? after : Object.freeze({ ...after, R });
 }
 
 /**
@@ -264,6 +290,7 @@ export function songSummary(sections) {
  */
 export function createDifficultyController(options) {
   let rating = validRating(options?.rating);
+  const startRating = rating;
   finite(options.sessionMinutesAtStart, "sessionMinutesAtStart");
   if (options.sessionMinutesAtStart < 0) throw new RangeError("sessionMinutesAtStart must be nonnegative");
   if (typeof options.firstSongOfSession !== "boolean") throw new TypeError("firstSongOfSession must be boolean");
@@ -438,6 +465,7 @@ export function createDifficultyController(options) {
     finite(songSeconds, "songSeconds");
     closeSection(startMinutes + songSeconds / 60);
     finished = true;
+    rating = guardSongRating(startRating, rating, served.filter((section) => section.counted));
     return Object.freeze({ ...songSummary(served), rating });
   }
 

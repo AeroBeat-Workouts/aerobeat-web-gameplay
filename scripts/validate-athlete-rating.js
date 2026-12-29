@@ -15,6 +15,7 @@ import {
   blendScore,
   createDifficultyController,
   expectedHitRate,
+  guardSongRating,
   inflateIdle,
   newRating,
   sectionResult,
@@ -454,6 +455,38 @@ for (const theta of [2.5, 4.0, 5.8]) {
   }
   assert.ok(levels.every((level) => level === 6), "θ=7 settles at ExpertPlus");
   report["theta 7"] = { finalR: finals.map((value) => Number(value.toFixed(2))), level: 6 };
+}
+
+// ---------------------------------------------------------------- bfbg.49 guards
+{
+  // A real athlete fell to R −0.25 after near-zero test songs on Easy: R now never drops below Easy.
+  let r = newRating();
+  for (let i = 0; i < 60; i++) r = updateRating(r, { stars: 2, notes: 16, s: 0 }, { sessionMinutes: 1 });
+  assert.equal(r.R, athleteRatingConstants.ratingFloor, "sixty zero sections stop at Easy (2), never below");
+  assert.equal(athleteScore(r.R), 10, "the floor shows as 10, never 0");
+  // A song under 25% weighted hits leaves the rating exactly as it started.
+  const start = Object.freeze({ R: 5.5, sigma: 0.25, sections: 400 });
+  const zeroes = Array.from({ length: 32 }, () => ({ notes: 16, s: 0.002 }));
+  let end = start;
+  for (const section of zeroes) end = updateRating(end, { stars: 2, ...section }, { sessionMinutes: 5 });
+  assert.ok(end.R < start.R - 1, "unguarded, a fail test costs more than a star");
+  assert.equal(guardSongRating(start, end, zeroes), start, "a song under 25% leaves the rating unchanged");
+  // At or above 25%, one song lowers R by at most 0.5, with no cap upward.
+  const poor = Array.from({ length: 12 }, () => ({ notes: 16, s: 0.3 }));
+  let low = start;
+  for (const section of poor) low = updateRating(low, { stars: 5, ...section }, { sessionMinutes: 5 });
+  near(guardSongRating(start, low, poor).R, start.R - 0.5, 1e-12, "one bad song lowers R by at most half a star");
+  assert.equal(guardSongRating(start, low, poor).sections, low.sections, "σ and sections keep the counted sections");
+  const up = Object.freeze({ R: 6.4, sigma: 0.25, sections: 412 });
+  assert.equal(guardSongRating(start, up, [{ notes: 16, s: 1 }]), up, "no cap upward");
+  near(guardSongRating({ R: 2.2, sigma: 1, sections: 3 }, { R: 1.4, sigma: 0.9, sections: 6 }, [{ notes: 16, s: 0.3 }]).R, 2, 1e-12, "the cap never goes below Easy");
+  // The controller applies the same guard at finishSong.
+  const controller = createDifficultyController({ rating: start, sessionMinutesAtStart: 0, firstSongOfSession: false });
+  for (let bar = 8; bar <= 128; bar += 8) {
+    for (let i = 0; i < 16; i++) controller.recordJudgement("miss");
+    controller.decide({ bar, songSeconds: bar * 2 });
+  }
+  assert.equal(controller.finishSong(260).rating.R, start.R, "a missed-on-purpose song through the controller leaves R unchanged");
 }
 
 assert.equal(athleteRatingConstants.maxLevel, 6);
