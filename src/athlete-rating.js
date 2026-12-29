@@ -191,7 +191,7 @@ export function guardSongRating(start, end, sections) {
   let notes = 0, weighted = 0;
   for (const section of sections) { notes += section.notes; weighted += section.s * section.notes; }
   if (notes > 0 && weighted / notes < C.skipSongBelow) return before;
-  const R = Math.max(C.ratingFloor, before.R + Math.max(after.R - before.R, -C.maxSongDrop));
+  const R = Math.max(C.ratingFloor, after.R, before.R - C.maxSongDrop);
   return R === after.R ? after : Object.freeze({ ...after, R });
 }
 
