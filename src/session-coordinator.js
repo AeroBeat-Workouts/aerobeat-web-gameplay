@@ -3237,10 +3237,18 @@ function normalizeClock(value) {
   return Object.freeze({ positionMs, playing: record.playing, ended });
 }
 
+/** @type {WeakMap<object, DataRecord>} */
+const acceptedLeases = new WeakMap();
+
 /** @param {unknown} value @returns {DataRecord} */
 function normalizeLeaseSnapshot(value) {
+  const known = typeof value === "object" && value !== null ? acceptedLeases.get(value) : undefined;
+  if (known) return known;
   const copy = cloneGameplayData(value, "media_lease_invalid");
   if (!isMediaLeaseSnapshot(copy)) throw gameplayError("media_lease_invalid", "Media lease snapshot does not satisfy the public contract");
+  const source = /** @type {DataRecord} */ (value);
+  // A fully frozen record cannot change, so the same lease sent every frame is copied and checked once.
+  if (Object.isFrozen(source) && Object.isFrozen(source.resources)) acceptedLeases.set(source, /** @type {DataRecord} */ (copy));
   return /** @type {DataRecord} */ (copy);
 }
 
