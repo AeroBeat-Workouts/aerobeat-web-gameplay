@@ -27,6 +27,18 @@ Regression checkpoint eb9ad5e. All 138 controlled cuts now pass. The full `npm t
 
 The approved scoring change alters two synthetic XR Flow expectations. The dense judge gained two hits and lost four (138 → 136 Great); the frame test moved from 107 to 106 Great. The independent contracts `resolveSaberCapsule(...).end` calculation matched the optimized endpoint results. Only XR Flow results changed; all 770 pose rows, hazards and other scenarios were unchanged. Updated both scoring fixtures and their generator notes without relaxing comparisons. No UI baseline changed.
 
+## Dense chart diagnosis (#2622, initial candidate superseded)
+
+Corrected candidate ready for staging. Dense chart: 137 Great (two gains, three valid rejections versus d30dbe1). Frame test: 107 Great. Both fixture files matched the independent geometry-first run exactly. Full npm test passed again and all seven #2615 comparisons reproduced the six gains with no other judgment changes. 81cf controls the Chip slot; staging cutoff 11:20 PM ET or defer until Daily finishes.
+
+Problem: n89 should hit on later valid contact. Observed symptom: `wrong_direction` instead of Great at +153.5 ms. Root cause under test: after first contact, direction-first pruning skips some geometry tests. A partially checked segment can then be remembered as empty. Evidence: geometry-first XR comparison recovers n89 at 59.88° within ±60° and shifts only n91 commit by one frame. The original +139.75 ms hit was 69.9° off. Other losses n78, n114 and n131 never came within 60° (best 72.0°, 65.4°, 61.8°). Failed approach: checking only the old hit timestamp misses later valid contact. Corrective action: prevent incomplete XR scans from writing empty-segment results in src/equipment-pose-collision.js. Verification: require exact parity with the geometry-first dense reference and recheck captures. Remaining uncertainty: staged behavior and performance.
+
+### Verification of the cache correction
+
+The frame test failed `every published snapshot matches the unoptimised coordinator`: 107 Great and 43,350 points versus the initial tip fixture’s 106 and 42,250. The same partial-scan issue was the leading explanation. A change to unrelated scoring or accidental fixture drift was less likely: disabling XR direction pruning independently produced the exact new snapshot hash (22ba1db2…) and all three control scenarios stayed identical. The dense judge file matched the geometry-first reference byte for byte too. Refresh only the affected frame expectation and compare again. The existing dense fixture now guards n89, including its exact timing.
+
+On d30dbe1 with grip direction, n89 was already Great at +139.75 ms with or without pruning. The geometry-first control changed timing and slice data on three other judgments, but no grades or counts. These are synthetic results, not evidence of a missed live n89.
+
 ## References
 
 Assembly verification standard (Nov 30) and release process (Dec 1); assembly calibration plan Dec 28, #2615 results at 513ef277c. Lead acceptance keys: 3mzap-direction, 3mzap-stage, 3mzap-installed. Source direction tests are nonvisual; use judgment data, not screenshots, to decide hits. Keep private recordings out of Git.

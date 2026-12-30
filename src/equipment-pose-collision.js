@@ -481,7 +481,9 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
       const qualified = hadContact && qualifiesHit ? qualifiesHit(t) : undefined;
       if (qualified === false) continue;
       let segment = null;
-      if (memo) { const index = ascendingMemo ? segmentBefore(history, t) : linearSegmentBefore(history, t); if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
+      // After XR direction pruning, a partial segment cannot prove absence of
+      // contact. A later frame may qualify a sample skipped on this frame.
+      if (memo && !(solid3d === true && qualified === true)) { const index = ascendingMemo ? segmentBefore(history, t) : linearSegmentBefore(history, t); if (index < history.length - 1 && t > history[index].t) { segment = history[index]; if (memo.get(segment) === history[index + 1]) continue; segmentTouched ??= new Map(); if (!segmentTouched.has(segment)) segmentTouched.set(segment, false); } }
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
       if (!flowSweptContactAtPose(box, target, pose, volume, timingWindowMs, t - center)) continue;
       if (segment) /** @type {Map<object, boolean>} */ (segmentTouched).set(segment, true);
