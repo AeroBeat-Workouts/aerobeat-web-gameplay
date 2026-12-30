@@ -1,15 +1,15 @@
 {
  "schema": "aerobeat/frame-work-golden",
  "version": 1,
- "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) and the webcam Boxing depth box (z0sc2), the 250 ms VR Flow early window, the 200 ms VR punch look-back scoring changes and Boxing wall streak breaks (g0pbr). Do not regenerate to make a perf change pass.",
+ "note": "Captured from web-gameplay 7b3b78c, then the intended VR Flow note-depth (zguc4), Almost-in-cell, Beat Saber note box, VR Beat Saber row heights and the ±60° direction allowance (5ovqk) and the webcam Boxing depth box (z0sc2), the 250 ms VR Flow early window, the 200 ms VR punch look-back, Boxing wall streak breaks (g0pbr) and VR Flow blade-tip direction (3mzap) scoring changes. Do not regenerate to make a perf change pass.",
  "results": [
   {
    "name": "flow-xr",
    "ticks": 1591,
    "state": "completed",
    "counts": {
-    "hit:great": 107,
-    "miss:miss": 8,
+    "hit:great": 106,
+    "miss:miss": 9,
     "miss:almost": 1,
     "bomb:contact": 8,
     "wall:contact": 3,
@@ -17,9 +17,9 @@
     "wall:avoided": 4
    },
    "score": [
-    45250
+    42250
    ],
-   "sha256": "7d61f22d1bd41f19c917777172e5c0f3e489c81bdf358a901f2c92d4fe8e1daa"
+   "sha256": "4614bdaa9da98f8498a7830176632c1dd64ffcd80c3360ae7f747eb3180ef4fa"
   },
   {
    "name": "flow-camera-interrupted",

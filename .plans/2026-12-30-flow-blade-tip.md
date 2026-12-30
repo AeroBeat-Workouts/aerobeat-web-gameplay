@@ -1,6 +1,6 @@
 # VR Flow: judge the blade, not the grip
 
-In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Baseline reproduced. Next: change XR Flow direction only, then compare the same seven captures. Voice trial preparation is complete; its Dec 31 reservation stays separate.
+In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Baseline reproduced. Source complete; next: wait for 81cf’s explicit Chip slot and staged build. No release decision yet. Voice trial preparation is complete; its Dec 31 reservation stays separate.
 
 ## Decision and checks
 
@@ -20,6 +20,12 @@ Corrective action: use the rotated, scaled local +X endpoint of the same interpo
 Verification test: require wrist-only and opposing-grip hits but inverse and stationary-tip misses in the same matrix. Check replay deltas and existing tests.
 Related files/components: src/session-coordinator.js and src/equipment-pose-collision.js.
 Remaining uncertainty: real calibration and timing effects require staged IWER, not inferred athlete outcomes.
+
+## Source results, Dec 30
+
+Regression checkpoint eb9ad5e. All 138 controlled cuts now pass. The full `npm test` passed with local sibling package resolution via a Node import hook (the linked audio checkout otherwise could not find web-hash). In seven private #2615 replays, six flick and opposing-grip misses became Great. The other 15 targets and all 98 non-target decisions stayed unchanged. This is an offline comparison, not an installed run or a score migration.
+
+The approved scoring change alters two synthetic XR Flow expectations. The dense judge gained two hits and lost four (138 → 136 Great); the frame test moved from 107 to 106 Great. The independent contracts `resolveSaberCapsule(...).end` calculation matched the optimized endpoint results. Only XR Flow results changed; all 770 pose rows, hazards and other scenarios were unchanged. Updated both scoring fixtures and their generator notes without relaxing comparisons. No UI baseline changed.
 
 ## References
 

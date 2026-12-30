@@ -23,7 +23,7 @@ import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInw
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity } from "./knee-collider-collision.js";
 import { advanceKneeHandSequence, createKneeHandSequenceConfig, createKneeHandSequenceState, getKneeHandSequenceView } from "./knee-hand-sequence.js";
-import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, xrFlowEarlyWindowMs, resolvePoseAnchorAt, sweptFlowWindowMissesHistory, sweptBoxingWindowMissesHistory, forgetNearScan } from "./equipment-pose-collision.js";
+import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, xrFlowEarlyWindowMs, resolvePoseAt, resolvePoseAnchorAt, sweptFlowWindowMissesHistory, sweptBoxingWindowMissesHistory, forgetNearScan } from "./equipment-pose-collision.js";
 import {
   cloneGameplayData,
   compareCodePoints,
@@ -2448,8 +2448,16 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
 
   /** @param {typeof directionFrom} target @param {ReadonlyArray<Readonly<{t:number,pose:AeroResolvedEquipmentPose}>>} history @param {number} t @param {ColliderSample} current */
   function fillDirectionSample(target, history, t, current) {
-    const stored = resolvePoseAnchorAt(history, t, target);
-    if (stored !== undefined) { target.sx = stored.x; target.sy = stored.y; }
+    if (sessionInputKind === "xr" && history[0].pose.mode === "flow") {
+      // Project the blade's local +X endpoint, not the grip or collider depth extension.
+      const pose = resolvePoseAt(history, t), q = pose.orientation;
+      const length = saberCapsuleGeometry.end.x * pose.scale;
+      target.sx = pose.anchor.x + length * (1 - 2 * (q.y * q.y + q.z * q.z));
+      target.sy = pose.anchor.y + length * 2 * (q.x * q.y + q.w * q.z);
+    } else {
+      const stored = resolvePoseAnchorAt(history, t, target);
+      if (stored !== undefined) { target.sx = stored.x; target.sy = stored.y; }
+    }
     target.songTimeMs = t; target.measurementTimestampMs = current.measurementTimestampMs + (t - current.songTimeMs);
     target.sourceIdentity = current.sourceIdentity; target.calibrationId = current.calibrationId;
   }

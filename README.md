@@ -8,6 +8,13 @@ Deterministic browser gameplay-session and rules runtime for AeroBeat Web.
 
 It does **not** own camera/CV, calibration math, audio playback, content loading/conversion, renderer/UI state, iframe transport, or process-wide media arbitration. It never accepts raw frames, media tracks, ZIP/audio bytes, pixels, provider objects, or leaderboard writes.
 
+## VR Flow cuts
+
+For directional notes in VR, the blade tip must move in the arrow direction
+around contact. A wrist flick can count even when the grip stays still or moves
+backward. Moving the grip the right way cannot rescue a stationary or reversed
+tip. This rule applies to new play; stored scores are not recalculated.
+
 ## Flow miss diagnostics
 
 `wrong_direction` now means the existing sweep actually found geometry that
