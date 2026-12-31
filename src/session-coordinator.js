@@ -125,6 +125,8 @@ export function createAeroGameplaySessionCoordinator(options = {}) {
   /** VR Boxing: target half-size (WU) widened by the glove's reach; a real punch's speed and direction share. The punch check looks back 200 ms: Derrick's straights peak 165-245 ms before the glove meets the target, by then already pulling back (5ovqk). */
   const xrBoxingTargetHalfSizeWu = 0.65, xrBoxingTargetHalfDepthWu = 0.35,
 xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45, xrHookInwardShare = boxingHookInwardShare;
+/** How far xrPunchQualifies reads around a contact (40 ms either side of each look back), with 1 ms to spare. */
+const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, afterMs: 41 });
   /**
    * Webcam has no real depth: the glove sits on the hit plane, so the target's depth is its timing
    * window (notes move 0.006 WU/ms). Depth plus the 0.51 WU glove spans the whole ±window: 1.65 WU
@@ -2644,7 +2646,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
         const afterWindowMs = (sessionPurpose === "play" || recordedPlayReplay) ? effectivePlayNoteAfterWindowMs(Number(event.centerTimestampMs), windowMs) : null;
         // VR needs a real punch at the contact; webcam needs the authored direction there. Either way a
         // rejected overlap lets a later overlap in the window count.
-        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : (contactMs) => { const samples = directionSamplesAtContact(poseHistory, contactMs, current); return matchesBoxingAuthoredDirection(action, samples.first, samples.second, boxingColliderSettings.enforceAuthoredDirection === true, Number(boxingColliderSettings.directionToleranceDegrees)); });
+        const swept = sweptGloveObbContactsBoxingTarget(target, poseHistory, windowMs, volume, afterWindowMs, frameReprojector(), event, sessionInputKind === "xr" ? (contactMs) => xrPunchQualifies(action, poseHistory, contactMs) : (contactMs) => { const samples = directionSamplesAtContact(poseHistory, contactMs, current); return matchesBoxingAuthoredDirection(action, samples.first, samples.second, boxingColliderSettings.enforceAuthoredDirection === true, Number(boxingColliderSettings.directionToleranceDegrees)); }, sessionInputKind === "xr" ? xrPunchVerdictReach : null);
         if (swept === null) continue;
         candidates.push({ event, evidence: current, contactMs: swept.firstContactMs, hand, hitDepthHalf: swept.hitDepthHalf });
       } else if (action === "guard") {

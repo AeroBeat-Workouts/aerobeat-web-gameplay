@@ -303,10 +303,12 @@ export function pushPoseHistory(history, pose, timestampMs, trimMs) {
     let firstInside = 0;
     while (firstInside < history.length && !(history[firstInside].t > cutoff)) firstInside += 1;
     if (firstInside === history.length && !(timestampMs > cutoff)) firstInside += 1;
-    const next = [];
-    for (let index = Math.max(0, firstInside - 1); index < history.length; index += 1) next.push(history[index]);
-    next.push(Object.freeze({ t: timestampMs, pose }));
-    return Object.freeze(next);
+    const start = Math.max(0, firstInside - 1), next = new Array(history.length - start + 1);
+    for (let index = start; index < history.length; index += 1) next[index - start] = history[index];
+    next[next.length - 1] = Object.freeze({ t: timestampMs, pose });
+    Object.freeze(next);
+    historyLines.set(next, historyLine(history));
+    return next;
   }
   const entry = () => Object.freeze({ t: timestampMs, pose });
   const kept = [];
@@ -323,6 +325,11 @@ export function pushPoseHistory(history, pose, timestampMs, trimMs) {
   const firstInside = kept.findIndex((candidate) => candidate.t > cutoff);
   return Object.freeze(kept.slice(Math.max(0, (firstInside < 0 ? kept.length : firstInside) - 1)));
 }
+
+/** Histories that only grew by appending (and trimming the front) share one line: their common entries are the same. @type {WeakMap<object, object>} */
+const historyLines = new WeakMap();
+/** @param {object} history @returns {object} */
+function historyLine(history) { let line = historyLines.get(history); if (!line) { line = {}; historyLines.set(history, line); } return line; }
 
 /** @param {Readonly<{minX:number,maxX:number,minY:number,maxY:number}>} rectangle @param {number} radius */
 function circleContactsRectangle(center, rectangle, radius) {
@@ -740,8 +747,11 @@ function saberNearCell(capsule, box, margin) {
  * @param {object} [memoOwner] Stable per-note identity (the scored event); enables the VR contact-free segment memo.
  * @param {(contactMs: number) => boolean} [qualifiesHit] VR only: a contact counts only where this accepts it
  *   (a real punch at that moment); later contacts in the window are still tried.
+ * @param {Readonly<{beforeMs:number,afterMs:number}> | null} [verdictReach] How far around a contact qualifiesHit
+ *   reads the pose history. Give it only when the verdict depends on nothing else, so a rejection whose
+ *   whole reach is already measured is final and is not worked out again on later frames.
  */
-export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, memoOwner, qualifiesHit) {
+export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowMs, volume = {}, afterWindowMs = null, reprojectEquipmentPose, memoOwner, qualifiesHit, verdictReach = null) {
   if (volume.scale === 0 || history.length === 0) return null;
   const center = Number(target.centerTimestampMs);
   const windowStart = center - timingWindowMs;
@@ -754,7 +764,8 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
   const memo = !reprojectEquipmentPose && memoOwner && Object.isFrozen(history) && isAscendingHistory(history) ? boxingContactFreeSegments(memoOwner, target, Boolean(qualifiesHit), center, windowStart, windowEnd, timingWindowMs, volume) : null;
   // Sample times ascend, so a segment is finished when a sample of a later one arrives.
   let segmentIndex = -1, segmentTouched = false;
-  const times = overlapSampleTimes(history, windowStart, windowEnd, center);
+  // Samples of remembered segments are never generated.
+  const times = overlapSampleTimes(history, windowStart, windowEnd, center, memo, punchFreeSegment);
   try {
     for (let sample = 0; sample < times.length; sample += 1) {
       const t = times[sample];
@@ -762,33 +773,42 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
       if (memo) {
         const index = segmentBefore(history, t);
         if (index < history.length - 1 && t > history[index].t) {
-          const known = memo.get(history[index]);
-          if (known) {
-            const next = history[index + 1]; const previous = history[index - 1] ?? null;
-            if (known.nextT === next.t && known.nextPose === next.pose && known.prevT === (previous?.t ?? null) && known.prevPose === (previous?.pose ?? null)) continue;
-          }
-          if (index !== segmentIndex) { rememberPunchFree(memo, history, segmentIndex, segmentTouched); segmentIndex = index; segmentTouched = false; }
+          if (index !== segmentIndex) { rememberPunchFree(memo, history, segmentIndex, segmentTouched, verdictReach); segmentIndex = index; segmentTouched = false; }
           inSegment = true;
         }
       }
       const pose = resolvePoseAt(history, t, reprojectEquipmentPose);
       if (!boxingContactAtEligibleTime(target, pose, t, timingWindowMs, volume, afterWindowMs)) continue;
-      // A rejected contact's verdict depends on later samples (punch velocity): never memoize its segment.
       if (qualifiesHit && !qualifiesHit(t)) { if (inSegment) segmentTouched = true; continue; }
       return Object.freeze({ firstContactMs: t, hitDepthHalf: /** @type {HitDepthHalf} */ (t < center ? "front" : "back") });
     }
   } finally { releaseSampleTimes(times); }
-  if (memo) rememberPunchFree(memo, history, segmentIndex, segmentTouched);
+  if (memo) rememberPunchFree(memo, history, segmentIndex, segmentTouched, verdictReach);
   return null;
 }
-/** Remember a fully tested Boxing segment that never touched the note; the newest segment is always tested again.
+/** Remember a fully tested Boxing segment that never touched the note, or whose contacts were all
+ * rejected for good (verdictReach); the newest segment is always tested again.
  * Values only: storing the previous entry object would chain every trimmed entry alive (see resolvedPoseCache).
- * @param {WeakMap<object, object>} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index @param {boolean} touched */
-function rememberPunchFree(memo, history, index, touched) {
-  if (index < 0 || touched || index >= history.length - 2) return;
+ * @param {WeakMap<object, object>} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index @param {boolean} touched
+ * @param {Readonly<{beforeMs:number,afterMs:number}> | null} verdictReach */
+function rememberPunchFree(memo, history, index, touched, verdictReach) {
+  if (index < 0 || index >= history.length - 2) return;
   const next = history[index + 1]; const previous = history[index - 1] ?? null;
-  memo.set(history[index], Object.freeze({ nextT: next.t, nextPose: next.pose, prevT: previous?.t ?? null, prevPose: previous?.pose ?? null }));
+  if (touched && (verdictReach === null || next.t + verdictReach.afterMs > history[history.length - 1].t)) return;
+  memo.set(history[index], Object.freeze({ nextT: next.t, nextPose: next.pose, prevT: previous?.t ?? null, prevPose: previous?.pose ?? null,
+    line: touched ? historyLine(history) : null, reachFrom: touched && verdictReach !== null ? history[index].t - verdictReach.beforeMs : 0 }));
 }
+/** Whether segment `index` is remembered and everything its result read is unchanged. @param {WeakMap<object, any>} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index */
+function punchFreeSegment(memo, history, index) {
+  const known = memo.get(history[index]);
+  if (known === undefined) return false;
+  const next = history[index + 1]; const previous = history[index - 1] ?? null;
+  return known.nextT === next.t && known.nextPose === next.pose && known.prevT === (previous?.t ?? null) && known.prevPose === (previous?.pose ?? null) &&
+    // A rejection also read earlier and later entries: same line, and trimming has not reached them.
+    (known.line === null || known.line === historyLine(history) && history[1].t <= known.reachFrom);
+}
+/** @param {WeakMap<object, object>} memo @param {ReadonlyArray<object>} history @param {number} index */
+function contactFreeSegment(memo, history, index) { return memo.get(history[index]) === history[index + 1]; }
 /** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
 function volumeKey(volume) { return `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${Object.hasOwn(volume, "depthBackwardAthleteFacing")}|${volume.depthBackwardAthleteFacing}`; }
 /** Strictly ascending `t` (pushPoseHistory's invariant); memoized per frozen history. @type {WeakMap<object, boolean>} */
@@ -970,9 +990,10 @@ function hermiteVelocity(from, to, m0, p, duration) {
  * @param {number} end
  * @param {number} center
  * @param {WeakMap<object, object> | null} [skip] Ascending histories only: segments (start entry -> end
- *   entry) whose times in (start entry, end entry] are left out.
+ *   entry) whose times in (start entry, end entry] are left out, as isSkipped tells.
+ * @param {(skip: WeakMap<object, any>, history: ReadonlyArray<any>, index: number) => boolean} [isSkipped]
  */
-function overlapSampleTimes(history, start, end, center, skip = null) {
+function overlapSampleTimes(history, start, end, center, skip = null, isSkipped = contactFreeSegment) {
   const times = acquireSampleTimes();
   // Ascending histories visit only entries/segments that can overlap [start, end]; same times.
   const ascending = isAscendingHistory(history);
@@ -980,11 +1001,11 @@ function overlapSampleTimes(history, start, end, center, skip = null) {
   const lone = history.length === 1;
   if (lone && history[0].t >= start && history[0].t <= end) times.push(history[0].t);
   // A stored time ends the previous segment, so it is left out with that segment.
-  let skipFrom = skip !== null && first > 0 && skip.get(history[first - 1]) === history[first];
+  let skipFrom = skip !== null && first > 0 && isSkipped(skip, history, first - 1);
   for (let index = first; index < history.length - 1; index += 1) {
     if (ascending && history[index].t > end) break;
     const from = history[index].t, to = history[index + 1].t;
-    const skipped = skip !== null && skip.get(history[index]) === history[index + 1];
+    const skipped = skip !== null && isSkipped(skip, history, index);
     // Each stored time is pushed once, next to its own segment, so the list stays nearly sorted.
     const skipFromStart = skipFrom;
     if (from >= start && from <= end && !skipFromStart) times.push(from);
