@@ -8,6 +8,7 @@ import {
   isGameplayEvidenceSnapshot,
   isEquipmentConfigIdentity,
   copyCreatedEquipmentPose,
+  isBuiltGameplayInput,
   isResolvedEquipmentPose,
   vectorLength3,
   isGameplaySessionStartRequest,
@@ -1579,7 +1580,8 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
 
   /** @param {unknown} value @returns {DataRecord} */
   function normalizeInputSnapshot(value) {
-    const input = requireRecord(value, "input_snapshot_invalid");
+    // The VR builder's own frozen snapshot needs no copy; its fields are still checked below.
+    const input = isBuiltGameplayInput(value) ? /** @type {DataRecord} */ (value) : requireRecord(value, "input_snapshot_invalid");
     // Already validated frozen clones inside `input`: only their shape is checked, not cloned again.
     const calibration = requireClonedRecord(input.calibration, "input_calibration_invalid");
     const tracking = requireClonedRecord(input.tracking, "input_tracking_invalid");
