@@ -1,6 +1,6 @@
 # VR Flow: judge the blade, not the grip
 
-In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Baseline reproduced. Source complete; next: wait for 81cf’s explicit Chip slot and staged build. No release decision yet. Voice trial preparation is complete; its Dec 31 reservation stays separate.
+In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Source complete and staged runs passed on Game b1975e798. Next: independent QA, then bb75’s decision before any installation by 81cf. Voice trial preparation is complete; its Dec 31 reservation stays separate.
 
 ## Decision and checks
 
@@ -44,6 +44,14 @@ On d30dbe1 with grip direction, n89 was already Great at +139.75 ms with or with
 Eight silent Guest runs on retained Game 14dc21fe2 (COjuQqCr) exited cleanly. Chip slot released. Six captures retrieved; collect clean and reverse in the next authorized slot. Original replay matched 102/102 judgments. Replaying those same captures against gameplay 1171b283c recovered 12/12 fast, slow, regular wrist and opposing-grip cuts. Three stationary misses and 84 unrelated judgments stayed unchanged. This is offline comparison, not staged acceptance.
 
 The inverse input was not a pure negative. Two hits initially looked wrong. The recorded tip moved up from 2.432 to 2.483 on note 12 and down from 1.477 to 1.426 on note 20 in the qualifying windows. Both cleared 0.05. The raw samples also reversed briefly, ruling out interpolation alone. Note 13 missed. Keep this mixed case and test a smaller forward grip excursion separately on stage. Check the resolved endpoint before classifying the motion. Do not change the threshold.
+
+## Stage, Dec 30 at 8:23 PM ET
+
+Game b1975e798 on 97112b619, UI 3fffaa1, gameplay 1171b283c. The first navigation was invalid: the installed driver requested Latest instead of the retained entry. The stage-only driver read the retained files directly and verified integration-CEWD3KSm.js (28d6c631…). No product change. The earlier 14dc21fe2 captures used the served entry; all eight are now retrieved and the original replay matched 136/136. Clean and reverse remained unchanged under the new judge.
+
+Chip slot 1 released. Eleven silent Guest VR emulations through calibration, Home, Preview and play matched replay on all 187 judgments. All 15 clean, fast, slow, flick and opposing-grip targets were Great. Stationary, reverse and small inverse gave nine wrong-direction misses. The larger inverse produced three Greats: actual tip motion briefly followed the arrow by 0.0524, 0.0543 and 0.0523 during contact. Late gave three misses. Depth gave two Almost and one Great; this is not a no-contact test. Private evidence: flow30-b1975e798/*stage2017 (iwer-vr.json, playing screenshots and compressed captures). No physical hardware or installed acceptance claimed.
+
+Fresh QA 21cc0d0a-a4b7-41d0-9f65-67cf4a2695b8 verified running: inspect staged captures and replay, four dense cases, tests and simplicity. Await result before requesting GO.
 
 ## References
 
