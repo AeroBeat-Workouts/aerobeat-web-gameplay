@@ -222,32 +222,34 @@ function resolveTargetColliderBounds(mode, center, halfSize, timingWindowMs) {
 
 /** @param {Point2} start @param {Point2} end @param {Readonly<{minX:number,maxX:number,minY:number,maxY:number}>} rectangle @param {number} radius */
 function segmentContactsRectangle(start, end, rectangle, radius) {
-  const inside = (point) => point.x >= rectangle.minX && point.x <= rectangle.maxX && point.y >= rectangle.minY && point.y <= rectangle.maxY;
-  if (inside(start) || inside(end)) return true;
-  const corners = [
-    { x: rectangle.minX, y: rectangle.minY }, { x: rectangle.maxX, y: rectangle.minY },
-    { x: rectangle.maxX, y: rectangle.maxY }, { x: rectangle.minX, y: rectangle.maxY }
-  ];
-  for (let index = 0; index < corners.length; index += 1) if (segmentsContact(start, end, corners[index], corners[(index + 1) % corners.length])) return true;
-  let distance = Math.min(pointRectangleDistance(start, rectangle), pointRectangleDistance(end, rectangle));
-  for (const corner of corners) distance = Math.min(distance, pointSegmentDistance(corner, start, end));
+  const { minX, maxX, minY, maxY } = rectangle, sx = start.x, sy = start.y, ex = end.x, ey = end.y;
+  if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) return true;
+  if (ex >= minX && ex <= maxX && ey >= minY && ey <= maxY) return true;
+  // Corners in order: (minX,minY), (maxX,minY), (maxX,maxY), (minX,maxY). Plain numbers: this runs for every sampled pose.
+  if (segmentsContact(sx, sy, ex, ey, minX, minY, maxX, minY) || segmentsContact(sx, sy, ex, ey, maxX, minY, maxX, maxY) ||
+    segmentsContact(sx, sy, ex, ey, maxX, maxY, minX, maxY) || segmentsContact(sx, sy, ex, ey, minX, maxY, minX, minY)) return true;
+  const distance = Math.min(pointRectangleDistance(sx, sy, minX, maxX, minY, maxY), pointRectangleDistance(ex, ey, minX, maxX, minY, maxY),
+    pointSegmentDistance(minX, minY, sx, sy, ex, ey), pointSegmentDistance(maxX, minY, sx, sy, ex, ey),
+    pointSegmentDistance(maxX, maxY, sx, sy, ex, ey), pointSegmentDistance(minX, maxY, sx, sy, ex, ey));
   return distance <= radius + Number.EPSILON;
 }
 
-/** @param {Point2} point @param {Readonly<{minX:number,maxX:number,minY:number,maxY:number}>} rectangle */
-function pointRectangleDistance(point, rectangle) { const dx = Math.max(rectangle.minX - point.x, 0, point.x - rectangle.maxX); const dy = Math.max(rectangle.minY - point.y, 0, point.y - rectangle.maxY); return Math.hypot(dx, dy); }
-/** @param {Point2} point @param {Point2} start @param {Point2} end */
-function pointSegmentDistance(point, start, end) { const dx = end.x - start.x; const dy = end.y - start.y; const lengthSquared = dx * dx + dy * dy; const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared)); return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy)); }
-/** @param {Point2} a @param {Point2} b @param {Point2} c @param {Point2} d */
-function segmentsContact(a, b, c, d) {
+/** @param {number} x @param {number} y @param {number} minX @param {number} maxX @param {number} minY @param {number} maxY */
+function pointRectangleDistance(x, y, minX, maxX, minY, maxY) { return Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minY - y, 0, y - maxY)); }
+/** @param {number} x @param {number} y @param {number} sx @param {number} sy @param {number} ex @param {number} ey */
+function pointSegmentDistance(x, y, sx, sy, ex, ey) { const dx = ex - sx; const dy = ey - sy; const lengthSquared = dx * dx + dy * dy; const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((x - sx) * dx + (y - sy) * dy) / lengthSquared)); return Math.hypot(x - (sx + t * dx), y - (sy + t * dy)); }
+/** @param {number} px @param {number} py @param {number} qx @param {number} qy @param {number} rx @param {number} ry */
+function cross(px, py, qx, qy, rx, ry) { return (qx - px) * (ry - py) - (qy - py) * (rx - px); }
+/** @param {number} x @param {number} y @param {number} sx @param {number} sy @param {number} ex @param {number} ey @param {number} epsilon */
+function onSegment(x, y, sx, sy, ex, ey, epsilon) { return x >= Math.min(sx, ex) - epsilon && x <= Math.max(sx, ex) + epsilon && y >= Math.min(sy, ey) - epsilon && y <= Math.max(sy, ey) + epsilon; }
+/** Segment a-b against segment c-d. @param {number} ax @param {number} ay @param {number} bx @param {number} by @param {number} cx @param {number} cy @param {number} dx @param {number} dy */
+function segmentsContact(ax, ay, bx, by, cx, cy, dx, dy) {
   const epsilon = 1e-12;
-  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const onSegment = (point, start, end) => point.x >= Math.min(start.x, end.x) - epsilon && point.x <= Math.max(start.x, end.x) + epsilon && point.y >= Math.min(start.y, end.y) - epsilon && point.y <= Math.max(start.y, end.y) + epsilon;
-  const abC = cross(a, b, c); const abD = cross(a, b, d); const cdA = cross(c, d, a); const cdB = cross(c, d, b);
-  if (Math.abs(abC) <= epsilon && onSegment(c, a, b)) return true;
-  if (Math.abs(abD) <= epsilon && onSegment(d, a, b)) return true;
-  if (Math.abs(cdA) <= epsilon && onSegment(a, c, d)) return true;
-  if (Math.abs(cdB) <= epsilon && onSegment(b, c, d)) return true;
+  const abC = cross(ax, ay, bx, by, cx, cy); const abD = cross(ax, ay, bx, by, dx, dy); const cdA = cross(cx, cy, dx, dy, ax, ay); const cdB = cross(cx, cy, dx, dy, bx, by);
+  if (Math.abs(abC) <= epsilon && onSegment(cx, cy, ax, ay, bx, by, epsilon)) return true;
+  if (Math.abs(abD) <= epsilon && onSegment(dx, dy, ax, ay, bx, by, epsilon)) return true;
+  if (Math.abs(cdA) <= epsilon && onSegment(ax, ay, cx, cy, dx, dy, epsilon)) return true;
+  if (Math.abs(cdB) <= epsilon && onSegment(bx, by, cx, cy, dx, dy, epsilon)) return true;
   return ((abC > epsilon && abD < -epsilon) || (abC < -epsilon && abD > epsilon)) && ((cdA > epsilon && cdB < -epsilon) || (cdA < -epsilon && cdB > epsilon));
 }
 
@@ -295,6 +297,17 @@ export const sweptPoseHistoryMarginMs = 200;
 export function pushPoseHistory(history, pose, timestampMs, trimMs) {
   if (pose === null) return Object.freeze([]);
   if (!Number.isFinite(timestampMs)) return history;
+  // Almost every frame only appends a newer pose: same result as the general path below, copied once without iterators.
+  if (history.length > 0 && isAscendingHistory(history) && history[history.length - 1].t < timestampMs) {
+    const cutoff = timestampMs - trimMs;
+    let firstInside = 0;
+    while (firstInside < history.length && !(history[firstInside].t > cutoff)) firstInside += 1;
+    if (firstInside === history.length && !(timestampMs > cutoff)) firstInside += 1;
+    const next = [];
+    for (let index = Math.max(0, firstInside - 1); index < history.length; index += 1) next.push(history[index]);
+    next.push(Object.freeze({ t: timestampMs, pose }));
+    return Object.freeze(next);
+  }
   const entry = () => Object.freeze({ t: timestampMs, pose });
   const kept = [];
   let inserted = false;
@@ -634,7 +647,7 @@ export function internalFlowFirstContactSliceT(event, history, timingWindowMs, v
   // minimum, then binary-search the two radius crossings. The candidate nearest
   // the cell center inside that interval is deterministic even for edge grazes.
   const at = (p) => ({ x: start.x + (end.x - start.x) * p, y: start.y + (end.y - start.y) * p });
-  const distance = (p) => pointRectangleDistance(at(p), bounds);
+  const distance = (p) => pointRectangleDistance(start.x + (end.x - start.x) * p, start.y + (end.y - start.y) * p, bounds.minX, bounds.maxX, bounds.minY, bounds.maxY);
   let low = 0; let high = 1;
   for (let i = 0; i < 64; i += 1) { const a = low + (high - low) / 3; const b = high - (high - low) / 3; if (distance(a) <= distance(b)) high = b; else low = a; }
   const minimum = (low + high) / 2;

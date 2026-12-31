@@ -2396,7 +2396,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     // frozen empty-array constant (and never mutates a previous frozen
     // history, which would throw).
     const kept = [];
-    for (const candidate of history) if (candidate.t > cutoff) kept.push(candidate);
+    for (let index = 0; index < history.length; index += 1) if (history[index].t > cutoff) kept.push(history[index]);
     kept.push(entry);
     return Object.freeze(kept);
   }
