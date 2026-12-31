@@ -1,6 +1,6 @@
 # VR Flow: judge the blade, not the grip
 
-In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Source complete and staged runs passed on Game b1975e798. Next: independent QA, then bb75’s decision before any installation by 81cf. Voice trial preparation is complete; its Dec 31 reservation stays separate.
+In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Source complete and staged runs passed on Game b1975e798. Fresh QA passed. bb75 authorized 81cf to install. Next: check a wrist flick, qualifying inverse reversal and stationary rejection on installed Latest in the assigned window. Voice trial preparation is complete; its Dec 31 reservation stays separate.
 
 ## Decision and checks
 
@@ -51,7 +51,7 @@ Game b1975e798 on 97112b619, UI 3fffaa1, gameplay 1171b283c. The first navigatio
 
 Chip slot 1 released. Eleven silent Guest VR emulations through calibration, Home, Preview and play matched replay on all 187 judgments. All 15 clean, fast, slow, flick and opposing-grip targets were Great. Stationary, reverse and small inverse gave nine wrong-direction misses. The larger inverse produced three Greats: actual tip motion briefly followed the arrow by 0.0524, 0.0543 and 0.0523 during contact. Late gave three misses. Depth gave two Almost and one Great; this is not a no-contact test. Private evidence: flow30-b1975e798/*stage2017 (iwer-vr.json, playing screenshots and compressed captures). No physical hardware or installed acceptance claimed.
 
-Fresh QA 21cc0d0a-a4b7-41d0-9f65-67cf4a2695b8 verified running: inspect staged captures and replay, four dense cases, tests and simplicity. Await result before requesting GO.
+Fresh QA 21cc0d0a-a4b7-41d0-9f65-67cf4a2695b8 verified running: inspect staged captures and replay, four dense cases, tests and simplicity. Reviewer recommended GO after reproducing 187/187 judgments, 138/138 tests and all four dense outcomes. InverseSmall never exceeded 0.0201 forward tip travel despite forward grip. No actionable mismatch. Naming the memo eligibility condition could improve readability but would not alter behavior; leave the verified product pin intact. bb75 authorized installation at 8:28 PM ET.
 
 ## References
 
