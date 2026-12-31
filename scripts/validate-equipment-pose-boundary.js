@@ -1,6 +1,7 @@
 // @ts-check
 
 import assert from "node:assert/strict";
+import { markBuiltGameplayInput } from "@aerobeat/web-contracts";
 import { createAeroGameplaySessionCoordinator, equipmentPoseAnchorEpsilonWu } from "../src/index.js";
 
 const HASH = "a".repeat(64);
@@ -39,6 +40,19 @@ for (const mutate of [
   const before = coordinator.getSnapshot();
   assert.throws(() => coordinator.advance({ timestampMs: 900, clock: clock(900, true), input: input(sample), equipmentPoses: hostile }), /accessors or hidden/u);
   assert.equal(calls, 0); assert.equal(coordinator.getSnapshot(), before);
+}
+
+// The VR builder's marked snapshot is used without a copy, judges the same, and is still checked.
+{
+  const deepFreeze = (value) => { if (value && typeof value === "object") { Object.values(value).forEach(deepFreeze); Object.freeze(value); } return value; };
+  const built = (value) => { Object.values(value).forEach(deepFreeze); return markBuiltGameplayInput(value); };
+  const play = (wrap) => { const coordinator = ready(); for (const [id, t, left] of [["a", 900, [-0.5, 1]], ["b", 1000, [1, 1]], ["c", 1010, [1, 1]]]) { const sample = evidence(id, t, left); coordinator.advance({ timestampMs: t, clock: clock(t, true), input: wrap(input(sample)), equipmentPoses: poses(sample) }); } return JSON.stringify([coordinator.getSnapshot(), coordinator.getJudgements(), coordinator.getScorePartitions()]); };
+  assert.equal(play(built), play((value) => value));
+  for (const change of [{ calibration: { calibrationId: "cal-1", readiness: "nonsense" } }, { calibration: { calibrationId: "cal-2", readiness: "countdown" } }, { countdownFrozen: 1 }, { tracking: null }, { latestEvidence: { schema: "wrong" } }, { straightQualifications: 5 }]) {
+    const coordinator = ready(), sample = evidence("bad-built", 900), before = coordinator.getSnapshot();
+    assert.throws(() => coordinator.advance({ timestampMs: 900, clock: clock(900, true), input: built({ ...input(sample), ...change }), equipmentPoses: poses(sample) }));
+    assert.equal(coordinator.getSnapshot(), before, "a rejected built input changes nothing");
+  }
 }
 
 // Epsilon-inclusive anchors lock identity; later identity changes reject and cannot fork score partitions.
