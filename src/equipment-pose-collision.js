@@ -122,22 +122,31 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
     if (target.x + rx < Math.min(cylinder.start.x, cylinder.end.x) - radius || target.x - rx > Math.max(cylinder.start.x, cylinder.end.x) + radius ||
       target.y + ry < Math.min(cylinder.start.y, cylinder.end.y) - radius || target.y - ry > Math.max(cylinder.start.y, cylinder.end.y) + radius) return false;
     // Bounded sampling of the slab (9 planes plus the cylinder's own cap depths), like the swept sampler.
-    const face = { x: target.x, y: target.y, halfSize: half, halfX: target.halfX, halfY: target.halfY };
+    // Every plane shares the cylinder's length and the face, so they are worked out once (aerobeat-web-assembly-66iaw).
     const startPlane = Math.max(low, Math.min(high, cylinder.start.z)), endPlane = Math.max(low, Math.min(high, cylinder.end.z));
-    if (cylinderContactsNoteRectangle(cylinder, face, z)) return true;
-    if (startPlane !== z && cylinderContactsNoteRectangle(cylinder, face, startPlane)) return true;
-    if (endPlane !== z && endPlane !== startPlane && cylinderContactsNoteRectangle(cylinder, face, endPlane)) return true;
+    if (cylinderContactsFace(cylinder, target.x, target.y, rx, ry, length, z)) return true;
+    if (startPlane !== z && cylinderContactsFace(cylinder, target.x, target.y, rx, ry, length, startPlane)) return true;
+    if (endPlane !== z && endPlane !== startPlane && cylinderContactsFace(cylinder, target.x, target.y, rx, ry, length, endPlane)) return true;
     for (let step = 0; step <= 8; step += 1) {
       const plane = low + (high - low) * step / 8;
-      if (plane !== z && plane !== startPlane && plane !== endPlane && cylinderContactsNoteRectangle(cylinder, face, plane)) return true;
+      if (plane !== z && plane !== startPlane && plane !== endPlane && cylinderContactsFace(cylinder, target.x, target.y, rx, ry, length, plane)) return true;
     }
     return false;
   }
   // VR Flow notes use a wider-than-tall face (target.halfX/halfY); otherwise a square of `half`.
   const halfX = typeof target.halfX === "number" && target.halfX > 0 ? target.halfX : half;
   const halfY = typeof target.halfY === "number" && target.halfY > 0 ? target.halfY : half;
-  const minX = target.x - halfX; const maxX = target.x + halfX;
-  const minY = target.y - halfY; const maxY = target.y + halfY;
+  return cylinderContactsFace(cylinder, target.x, target.y, halfX, halfY, length, z);
+}
+
+/** The zero-thickness face test of cylinderContactsNoteRectangle at plane z.
+ * @param {import("@aerobeat/web-contracts").AeroEquipmentColliderPart} cylinder
+ * @param {number} x @param {number} y Face centre. @param {number} halfX @param {number} halfY
+ * @param {number} length Cap-to-cap length of the cylinder. @param {number} z */
+function cylinderContactsFace(cylinder, x, y, halfX, halfY, length, z) {
+  const radius = cylinder.radius;
+  const minX = x - halfX; const maxX = x + halfX;
+  const minY = y - halfY; const maxY = y + halfY;
   if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(z) && Number.isFinite(length) && Number.isFinite(radius) && Number.isFinite(radius * radius))) throw new TypeError("boxing_target_geometry_nonfinite");
   // Exact-safe quick reject: the solid flat-capped cylinder lies inside its end points' bounding
   // box grown by the radius; no overlap with the note rectangle (at plane z) means no contact.
@@ -150,7 +159,9 @@ function cylinderContactsNoteRectangle(cylinder, target, z) {
   if (pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.start.x)), Math.max(minY, Math.min(maxY, cylinder.start.y))) || pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.end.x)), Math.max(minY, Math.min(maxY, cylinder.end.y)))) return true;
   // With a tilted axis, the plane's closest point on the axis is a separate
   // interior witness: both projected endpoints can lie beyond opposite edges.
+  const dz = cylinder.end.z - cylinder.start.z;
   if (dz !== 0) {
+    const dx = cylinder.end.x - cylinder.start.x, dy = cylinder.end.y - cylinder.start.y;
     const crossing = (z - cylinder.start.z) / dz;
     if (crossing >= 0 && crossing <= 1 && pointInCylinder(cylinder, length, z, Math.max(minX, Math.min(maxX, cylinder.start.x + dx * crossing)), Math.max(minY, Math.min(maxY, cylinder.start.y + dy * crossing)))) return true;
   }
