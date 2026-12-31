@@ -1,6 +1,6 @@
 // @ts-check
 
-import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose, interpolateResolvedEquipmentPoses, vectorLength2, vectorLength3 } from "@aerobeat/web-contracts";
+import { colliderSettingsDefaults, isPointInsideColliderBounds, resolveColliderBounds, resolveGloveColliderParts, resolveSaberColliderParts, equipmentEulerDegreesToQuaternion, multiplyEquipmentQuaternions, slerpEquipmentQuaternionShortest, createResolvedEquipmentPose, interpolateResolvedEquipmentPoses, equipmentPoseDerived, keepEquipmentPoseDerived, vectorLength2, vectorLength3 } from "@aerobeat/web-contracts";
 import { authoredDirectionCone, flowNoteCellBox, xrFlowRowY } from "./flow-collider-collision.js";
 
 /** @typedef {Readonly<Record<string, unknown>>} DataRecord */
@@ -277,6 +277,21 @@ function segmentsContact(ax, ay, bx, by, cx, cy, dx, dy) {
  */
 export const sweptPoseHistoryMarginMs = 200;
 
+/** Returns the given object, so EntryPoses can add its private field to it. */
+const SameObject = /** @type {new (value: object) => object} */ (/** @type {unknown} */ (function (/** @type {object} */ value) { return value; }));
+/** The interpolated poses after a history entry, kept privately on the entry instead of in a weak map: the browser
+ * checks every weak map entry during its long memory collections (aerobeat-web-assembly-66iaw). */
+class EntryPoses extends SameObject {
+  /** @type {ResolvedAfter | undefined} */
+  #poses = undefined;
+  /** @param {object} entry @returns {ResolvedAfter | undefined} */
+  static get(entry) { return #poses in entry ? entry.#poses : resolvedPoseCache.get(entry); }
+  /** @param {object} entry @param {ResolvedAfter} poses */
+  static set(entry, poses) { if (#poses in entry) entry.#poses = poses; else resolvedPoseCache.set(entry, poses); }
+}
+/** @param {number} t @param {ResolvedPose} pose @returns {Readonly<{t:number, pose: ResolvedPose}>} */
+function historyEntry(t, pose) { const entry = { t, pose }; new EntryPoses(entry); return Object.freeze(entry); }
+
 /**
  * Retain a bounded, ascending per-role resolved-pose history.
  *
@@ -305,12 +320,12 @@ export function pushPoseHistory(history, pose, timestampMs, trimMs) {
     if (firstInside === history.length && !(timestampMs > cutoff)) firstInside += 1;
     const start = Math.max(0, firstInside - 1), next = new Array(history.length - start + 1);
     for (let index = start; index < history.length; index += 1) next[index - start] = history[index];
-    next[next.length - 1] = Object.freeze({ t: timestampMs, pose });
+    next[next.length - 1] = historyEntry(timestampMs, pose);
     Object.freeze(next);
     historyLines.set(next, historyLine(history));
     return next;
   }
-  const entry = () => Object.freeze({ t: timestampMs, pose });
+  const entry = () => historyEntry(timestampMs, pose);
   const kept = [];
   let inserted = false;
   for (const candidate of history) {
@@ -379,12 +394,15 @@ function cachedSaberParts(pose, volume) { return cachedParts(saberPartsCache, re
 function cachedGloveParts(pose, volume) { return cachedParts(glovePartsCache, resolveGloveColliderParts, pose, volume); }
 /** @template Parts @param {WeakMap<object, CachedParts<Parts>>} cache @param {(pose:unknown, volume:PartsVolume) => Parts} resolve @param {unknown} pose @param {PartsVolume} volume @returns {Parts} */
 function cachedParts(cache, resolve, pose, volume) {
-  const first = cache.get(/** @type {object} */ (pose));
+  const object = typeof pose === "object" && pose !== null;
+  // A pose has one mode, so it only ever holds saber parts or glove parts; the cache is for poses built elsewhere.
+  const first = object ? /** @type {CachedParts<Parts> | undefined} */ (equipmentPoseDerived(pose)) ?? cache.get(pose) : undefined;
   const hasFacing = Object.hasOwn(volume, "depthBackwardAthleteFacing");
   for (let entry = first; entry; entry = entry.next) if (entry.scale === volume.scale && entry.depthForward === volume.depthForward && entry.depthBackward === volume.depthBackward && entry.hasFacing === hasFacing && entry.facing === volume.depthBackwardAthleteFacing) return entry.parts;
   const parts = resolve(pose, volume);
+  const entry = { scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing, facing: volume.depthBackwardAthleteFacing, parts, next: first };
   // Only frozen poses are stored.
-  if (first || typeof pose === "object" && pose !== null && Object.isFrozen(pose)) cache.set(/** @type {object} */ (pose), { scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing, facing: volume.depthBackwardAthleteFacing, parts, next: first });
+  if (object && Object.isFrozen(pose) && !keepEquipmentPoseDerived(pose, entry)) cache.set(pose, entry);
   return parts;
 }
 /** Per note and window: history segments (start entry -> end entry) whose samples never touched it. @type {WeakMap<object, Map<string, WeakMap<object, object>>>} */
@@ -855,18 +873,19 @@ export function resolvePoseAt(history, t, reprojectEquipmentPose) {
   const index = isAscendingHistory(history) ? segmentBefore(history, t) : linearSegmentBefore(history, t);
   const from = history[index]; const previous = history[index - 1] ?? null; const to = history[index + 1] ?? null;
   if (!Object.isFrozen(from) || t <= history[0].t || to === null) return resolvePoseAtUncached(history, t, undefined);
-  let byTime = resolvedPoseCache.get(from);
+  let byTime = EntryPoses.get(from);
   // Neighbours are compared and stored by value, never as entry objects: a cached reference to an
   // older entry would chain entry to entry through this WeakMap and keep trimmed history alive.
   const prevT = previous?.t ?? null; const prevPose = previous?.pose ?? null;
-  if (!byTime || byTime.toT !== to.t || byTime.toPose !== to.pose || byTime.prevT !== prevT || byTime.prevPose !== prevPose) { byTime = { toT: to.t, toPose: to.pose, prevT, prevPose, poses: new Map() }; resolvedPoseCache.set(from, byTime); }
+  if (!byTime || byTime.toT !== to.t || byTime.toPose !== to.pose || byTime.prevT !== prevT || byTime.prevPose !== prevPose) { byTime = { toT: to.t, toPose: to.pose, prevT, prevPose, poses: new Map() }; EntryPoses.set(from, byTime); }
   const cached = byTime.poses.get(t);
   if (cached !== undefined) return cached;
   const resolved = resolvePoseAtUncached(history, t, undefined);
   byTime.poses.set(t, resolved);
   return resolved;
 }
-/** @type {WeakMap<object, {toT:number, toPose:ResolvedPose, prevT:number|null, prevPose:ResolvedPose|null, poses:Map<number, ResolvedPose>}>} */
+/** @typedef {{toT:number, toPose:ResolvedPose, prevT:number|null, prevPose:ResolvedPose|null, poses:Map<number, ResolvedPose>}} ResolvedAfter */
+/** Entries not made by pushPoseHistory. @type {WeakMap<object, ResolvedAfter>} */
 const resolvedPoseCache = new WeakMap();
 /** @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} t @param {ReprojectEquipmentPose} [reprojectEquipmentPose] @returns {ResolvedPose} */
 function resolvePoseAtUncached(history, t, reprojectEquipmentPose) {
