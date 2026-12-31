@@ -1,6 +1,12 @@
 # VR Flow: judge the blade, not the grip
 
-In progress — aerobeat-web-assembly-3mzap, following #2609 (ypx6c) and #2615 (kgu1r). Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. 81cf confirmed gameplay d30dbe1 on Game 6a61939c1 and 14dc21fe2. Source complete and staged runs passed on Game b1975e798. Fresh QA passed. bb75 authorized 81cf to install. Next: check a wrist flick, qualifying inverse reversal and stationary rejection on installed Latest in the assigned window. Voice trial preparation is complete; its Dec 31 reservation stays separate.
+Latest Game verification complete — aerobeat-web-assembly-3mzap (#2622), following #2609 and #2615. Owner: pico/session-4e2252c4-e0db-4ca7-acbe-f683be732275. Dec 30, 6:34 PM ET: bb75 relayed approval for wrist flicks. After independent QA and GO, 81cf installed Game b1975e798 with gameplay 1171b283c. All assigned checks passed. Next: tracker steward sync. Demo remains held.
+
+## Installed Latest, Dec 30 at 8:35 PM ET
+
+Three silent Guest runs in emulated VR completed calibration and reached play. The served entry matched the staged integration-CEWD3KSm.js. All 51 judgments matched replay with no page errors. On notes 12, 13 and 20 the wrist flicks earned three Greats. The larger inverse also earned three Greats because the tip reversed and traveled 0.05612, 0.05424 and 0.05474 along the arrows, above 0.05. Stationary blades missed all three for wrong direction.
+
+Private evidence: flow30-b1975e798/*live2033 (reports, compressed captures and screenshots). These were partial workouts, not physical Quest tests. The Chip slot was returned. No stored scores changed.
 
 ## Decision and checks
 
