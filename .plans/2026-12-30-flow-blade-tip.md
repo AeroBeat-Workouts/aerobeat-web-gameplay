@@ -39,6 +39,12 @@ The frame test failed `every published snapshot matches the unoptimised coordina
 
 On d30dbe1 with grip direction, n89 was already Great at +139.75 ms with or without pruning. The geometry-first control changed timing and slice data on three other judgments, but no grades or counts. These are synthetic results, not evidence of a missed live n89.
 
+## Prechange comparison, Dec 30 at 7:11 PM ET
+
+Eight silent Guest runs on retained Game 14dc21fe2 (COjuQqCr) exited cleanly. Chip slot released. Six captures retrieved; collect clean and reverse in the next authorized slot. Original replay matched 102/102 judgments. Replaying those same captures against gameplay 1171b283c recovered 12/12 fast, slow, regular wrist and opposing-grip cuts. Three stationary misses and 84 unrelated judgments stayed unchanged. This is offline comparison, not staged acceptance.
+
+The inverse input was not a pure negative. Two hits initially looked wrong. The recorded tip moved up from 2.432 to 2.483 on note 12 and down from 1.477 to 1.426 on note 20 in the qualifying windows. Both cleared 0.05. The raw samples also reversed briefly, ruling out interpolation alone. Note 13 missed. Keep this mixed case and test a smaller forward grip excursion separately on stage. Check the resolved endpoint before classifying the motion. Do not change the threshold.
+
 ## References
 
 Assembly verification standard (Nov 30) and release process (Dec 1); assembly calibration plan Dec 28, #2615 results at 513ef277c. Lead acceptance keys: 3mzap-direction, 3mzap-stage, 3mzap-installed. Source direction tests are nonvisual; use judgment data, not screenshots, to decide hits. Keep private recordings out of Git.
