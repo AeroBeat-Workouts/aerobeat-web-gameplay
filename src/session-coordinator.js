@@ -7,7 +7,9 @@ import {
   isContentHash,
   isGameplayEvidenceSnapshot,
   isEquipmentConfigIdentity,
+  copyCreatedEquipmentPose,
   isResolvedEquipmentPose,
+  vectorLength3,
   isGameplaySessionStartRequest,
   isMediaLeaseSnapshot,
   isPrototypeTuningIdentity,
@@ -193,9 +195,11 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
    * (~300 MB at 15 min). Cleared with the run truth. */
   const finalizedObstacleIds = new Set();
   /** t4ia3: the direction predicates read a sample pair and return at once, so one pair is reused. */
-  const directionFrom = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-from", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0 };
-  const directionTo = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-to", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0 };
+  const directionFrom = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-from", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0, sz: 0 };
+  const directionTo = { songTimeMs: 0, measurementTimestampMs: 0, sourceFrameId: "spline-direction-to", sourceIdentity: "", calibrationId: "", sx: 0, sy: 0, sz: 0 };
   const directionPair = { first: directionFrom, second: directionTo };
+  // Working anchors of one punch speed check.
+  const punchFrom = { sx: 0, sy: 0, sz: 0 }, punchTo = { sx: 0, sy: 0, sz: 0 };
   /** O(1) mirrors of the append-only outcome arrays (cleared with the run truth). */
   const obstacleOutcomeIds = new Set();
   const bombOutcomeIds = new Set();
@@ -1412,7 +1416,7 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
       if (activelyEvaluating) throw gameplayError("equipment_poses_invalid", "Active collider evaluation requires exact equipment poses");
       return new Map();
     }
-    const copy = cloneGameplayData(value, "equipment_poses_invalid", 128);
+    const copy = createdPoseCopies(value) ?? cloneGameplayData(value, "equipment_poses_invalid", 128);
     const requiredRoles = requiredEquipmentRoles(prospectiveVariant);
     const handSequenceOnly = requiredRoles.length === 2 && singletonRole !== null && Array.isArray(copy) && copy.length === 1;
     if (!Array.isArray(copy) || copy.length !== requiredRoles.length && !handSequenceOnly) throw gameplayError("equipment_poses_invalid", requiredRoles.length === 2 ? "Equipment poses require exactly one left and one right wrist pose, except the chosen wrist in a reserved singleton knee frame" : "Equipment poses must match the selected run's measured hand roles");
@@ -1530,8 +1534,9 @@ xrPunchLookbackMs = 200, xrPunchMinSpeedWuPerS = 3, xrPunchDirectionShare = 0.45
     if (history.length < 2) return false;
     const from = Math.max(history[0].t, contactMs - 40), to = Math.min(history[history.length - 1].t, contactMs + 40);
     if (!(to > from)) return false;
-    const a = resolvePoseAnchorAt(history, from), b = resolvePoseAnchorAt(history, to), dt = (to - from) / 1000;
-    const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt, vz = (b.z - a.z) / dt, speed = Math.hypot(vx, vy, vz);
+    const a = resolvePoseAnchorAt(history, from, punchFrom), b = resolvePoseAnchorAt(history, to, punchTo), dt = (to - from) / 1000;
+    // A measured anchor is returned; an interpolated one is written into punchFrom/punchTo.
+    const vx = ((b === undefined ? punchTo.sx : b.x) - (a === undefined ? punchFrom.sx : a.x)) / dt, vy = ((b === undefined ? punchTo.sy : b.y) - (a === undefined ? punchFrom.sy : a.y)) / dt, vz = ((b === undefined ? punchTo.sz : b.z) - (a === undefined ? punchFrom.sz : a.z)) / dt, speed = vectorLength3(vx, vy, vz);
     if (!(speed >= xrPunchMinSpeedWuPerS)) return false;
     const family = action.slice(0, action.indexOf("_")), side = action.endsWith("_left") ? "left" : "right";
     const along = family === "straight" ? -vz : family === "uppercut" ? vy : side === "left" ? vx : -vx;
@@ -3225,6 +3230,24 @@ function normalizeVisualTestInteraction(value) {
   const activationTimelineMs = requireNonNegativeNumber(record.activationTimelineMs, "visual_test_interaction_invalid");
   if (activationTimelineMs > Number.MAX_SAFE_INTEGER) throw gameplayError("visual_test_interaction_invalid", "Visual Test interaction activation exceeds the safe timeline range");
   return Object.freeze({ schema: "aerobeat/visual_test_interaction", version: 1, mode: "production_judgement", epoch: Number(record.epoch), activationTimelineMs });
+}
+
+/**
+ * Validated frozen copies of an array holding only poses made by createResolvedEquipmentPose, or
+ * null when the array must be cloned and checked in full.
+ * @param {unknown} value @returns {readonly AeroResolvedEquipmentPose[] | null}
+ */
+function createdPoseCopies(value) {
+  if (!Array.isArray(value) || value.length > 2 || Reflect.ownKeys(value).length !== value.length + 1) return null;
+  /** @type {AeroResolvedEquipmentPose[]} */
+  const copies = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    const copy = descriptor?.enumerable ? copyCreatedEquipmentPose(descriptor.value) : null;
+    if (copy === null) return null;
+    copies.push(copy);
+  }
+  return Object.freeze(copies);
 }
 
 /** @param {unknown} value @returns {{positionMs: number, playing: boolean, ended: boolean}} */

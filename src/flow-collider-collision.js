@@ -1,6 +1,7 @@
 // @ts-check
 
 import { Sha256 } from "@aerobeat/web-hash";
+import { vectorLength2 } from "@aerobeat/web-contracts";
 import { gloveGeometry, saberGeometry } from "@aerobeat/web-contracts/equipment-contracts";
 
 /** @typedef {Readonly<Record<string, unknown>>} DataRecord */
@@ -398,7 +399,7 @@ export function matchesAuthoredDirection(direction, first, second, toleranceDegr
   if (!expected || !isContinuousColliderSegment(first, second)) return false;
   const dx = second.sx - /** @type {ColliderSample} */ (first).sx;
   const dy = second.sy - /** @type {ColliderSample} */ (first).sy;
-  const length = Math.hypot(dx, dy);
+  const length = vectorLength2(dx, dy);
   if (length < MINIMUM_DIRECTION_TRAVEL) return false;
   const cosine = (dx * expected[0] + dy * expected[1]) / length;
   return cosine + Number.EPSILON >= Math.cos(toleranceDegrees * Math.PI / 180);

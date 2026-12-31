@@ -6,6 +6,7 @@ const MAX_DEPTH = 12;
 const MAX_ITEMS = 4096;
 const MAX_KEYS = 256;
 const MAX_STRING = 8192;
+const ARRAY_INDEX = /^(0|[1-9][0-9]*)$/u;
 
 /**
  * Clone untrusted JSON-like data without invoking getters or coercion hooks.
@@ -36,7 +37,10 @@ export function cloneGameplayData(value, code = "gameplay_data_invalid", maximum
     }
     if (Array.isArray(entry)) {
       const keys = Reflect.ownKeys(entry);
-      if (keys.some((key) => typeof key !== "string" || (key !== "length" && !/^(0|[1-9][0-9]*)$/u.test(key)))) throw gameplayError(code, "Gameplay arrays cannot contain symbolic or named properties");
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index];
+        if (typeof key !== "string" || (key !== "length" && !ARRAY_INDEX.test(key))) throw gameplayError(code, "Gameplay arrays cannot contain symbolic or named properties");
+      }
       const lengthDescriptor = Object.getOwnPropertyDescriptor(entry, "length");
       if (!lengthDescriptor || !("value" in lengthDescriptor) || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0 || lengthDescriptor.value > maximumItems) throw gameplayError(code, "Gameplay arrays exceed the item limit");
       const length = lengthDescriptor.value;
@@ -52,15 +56,15 @@ export function cloneGameplayData(value, code = "gameplay_data_invalid", maximum
     }
     if (!isPlainRecord(entry)) throw gameplayError(code, "Gameplay data must contain plain records only");
     const keys = Reflect.ownKeys(entry);
-    if (keys.length > MAX_KEYS || keys.some((key) => typeof key !== "string")) {
-      throw gameplayError(code, "Gameplay records exceed key limits or contain symbols");
-    }
+    let named = keys.length <= MAX_KEYS;
+    for (let index = 0; named && index < keys.length; index += 1) named = typeof keys[index] === "string";
+    if (!named) throw gameplayError(code, "Gameplay records exceed key limits or contain symbols");
     items += keys.length;
     if (items > maximumItems) throw gameplayError(code, "Gameplay data exceeds structural limits");
     /** @type {Record<string, unknown>} */
     const result = {};
-    for (const keyValue of keys) {
-      const key = /** @type {string} */ (keyValue);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = /** @type {string} */ (keys[index]);
       if (key.length > 256) throw gameplayError(code, "Gameplay record keys exceed the length limit");
       const descriptor = Object.getOwnPropertyDescriptor(entry, key);
       if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) {
