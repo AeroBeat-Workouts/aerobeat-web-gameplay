@@ -795,7 +795,8 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
     const crossingCoordinateCut = crossingAuthoredCut || crossingHeadingCut;
     const prospectiveIdentity = crossingAuthoredCut ? authoredEquipmentIdentities.get(String(prospectiveVariant?.mode)) ?? null : equipmentConfigIdentityValue;
     const nextEquipmentPoses = validateEquipmentPoseFrame(safeFrame.equipmentPoses, nextInput, clock, nextTimestampMs, enteredState, nextInteraction, nextLease, prospectiveVariant, prospectiveIdentity, !crossingCoordinateCut, authoredModePlan?.segments[prospectiveCursor].events ?? events);
-    const nextColliderIdleFrame = !crossingCoordinateCut && isIdleColliderPublication(nextInput, nextEquipmentPoses);
+    const webcamAbsent = nextInput?.webcamTrackingAbsent === true;
+    const nextColliderIdleFrame = !webcamAbsent && !crossingCoordinateCut && isIdleColliderPublication(nextInput, nextEquipmentPoses);
     timestampMs = nextTimestampMs;
     colliderIdleFrame = nextColliderIdleFrame;
     frameEquipmentPoses = new Map();
@@ -840,7 +841,10 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
         if (nextInteraction !== null && state === "playing") activateVisualTestInteraction(nextInteraction, interactionTransition);
         if (productionJudgementEnabled()) {
           const handSequenceOnly = requiredEquipmentRoles().length === 2 && nextEquipmentPoses.size !== 2 && singletonKneeHandRole(timelinePositionMs) !== null;
-          if (handSequenceOnly) {
+          if (webcamAbsent) {
+            const identity = lastInput?.webcamEquipmentConfigIdentity;
+            if (equipmentConfigIdentityValue === null && isEquipmentConfigIdentity(identity)) equipmentConfigIdentityValue = identity.value;
+          } else if (handSequenceOnly) {
             // This is not an OBB observation: do not create equipment or bridge ordinary sweep history.
             clearColliderSamples(); leftWristBaselineRequired = true; rightWristBaselineRequired = true;
             if (equipmentConfigIdentityValue === null && nextEquipmentPoses.size === 1) equipmentConfigIdentityValue = [...nextEquipmentPoses.values()][0].configIdentity.value;
@@ -1410,6 +1414,13 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
       if (value !== undefined) throw gameplayError("equipment_poses_invalid", "Equipment poses are accepted only by collider rulesets");
       return new Map();
     }
+    if (normalizedInput?.webcamTrackingAbsent === true) {
+      if (value !== undefined) throw gameplayError("equipment_poses_invalid", "Absent Webcam frames cannot carry equipment poses");
+      const identity = /** @type {DataRecord} */ (normalizedInput.input).webcamEquipmentConfigIdentity;
+      if (prospectiveIdentity === null && enteredState === "playing" && clock.playing && identity === undefined) throw gameplayError("equipment_config_identity_missing", "Absent Webcam play needs the run equipment identity before its first pose");
+      if (identity !== undefined && (!isEquipmentConfigIdentity(identity) || prospectiveIdentity !== null && identity.value !== prospectiveIdentity)) throw gameplayError("equipment_poses_invalid", "Invalid or changed Webcam equipment identity");
+      return new Map();
+    }
     const playSafetyPauseFrame = sessionPurpose === "play" && normalizedInput !== null && (normalizedInput.trackingPaused === true || normalizedInput.upstreamFreshRequired === true || normalizedInput.nextCalibrationId === null || (normalizedInput.readiness !== "ready" && normalizedInput.readiness !== "countdown"));
     const activelyEvaluating = enteredState === "playing" && clock.playing && clock.positionMs >= timelinePositionMs && (sessionPurpose === "play" || interaction !== null) && !playSafetyPauseFrame && hasRequiredLeaseSnapshot(nextLease ?? leaseSnapshot);
     const singletonRole = singletonKneeHandRole(clock.positionMs, prospectiveEvents);
@@ -1583,7 +1594,9 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
       validateEvidenceIdentity(candidate);
       if (nextCalibrationId === null || candidate.calibrationId !== nextCalibrationId) throw gameplayError("input_evidence_invalid", "Input evidence must belong to the snapshot calibration");
     }
-    return Object.freeze({ input: Object.freeze({ ...input, straightQualifications: qualifications }), nextCalibrationId, readiness, trackingPaused: tracking.gameplayPaused || input.countdownFrozen, upstreamFreshRequired: tracking.freshCalibrationRequired, candidate: candidate ?? null });
+    const webcamTrackingAbsent = input.webcamTrackingAbsent === true && sessionPurpose === "play" && sessionInputKind === "camera" && nextCalibrationId !== null && readiness === "ready" && !tracking.gameplayPaused && !tracking.freshCalibrationRequired && !input.countdownFrozen;
+    if (webcamTrackingAbsent && (candidate !== null || qualifications.length !== 0)) throw gameplayError("input_evidence_invalid", "Absent Webcam frames cannot carry scoring evidence");
+    return Object.freeze({ webcamTrackingAbsent, input: Object.freeze({ ...input, straightQualifications: qualifications }), nextCalibrationId, readiness, trackingPaused: tracking.gameplayPaused || input.countdownFrozen, upstreamFreshRequired: tracking.freshCalibrationRequired, candidate: candidate ?? null });
   }
 
   /** @param {DataRecord} normalized */
@@ -1625,7 +1638,11 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
       clearContinuousCollisionHistory(priorCalibrationId !== null);
     }
     if (safetyReady && invalidatedCalibrationId !== null && nextCalibrationId !== invalidatedCalibrationId) invalidatedCalibrationId = null;
-    if (normalized.candidate !== null) latestEvidence = /** @type {AeroGameplayEvidenceSnapshot} */ (normalized.candidate);
+    if (normalized.webcamTrackingAbsent === true) {
+      // Unlike an idle render tick, an explicit gap ends all continuous contact.
+      latestEvidence = null;
+      clearContinuousCollisionHistory();
+    } else if (normalized.candidate !== null) latestEvidence = /** @type {AeroGameplayEvidenceSnapshot} */ (normalized.candidate);
   }
 
   function captureEvidenceForTimeline() {

@@ -57,6 +57,15 @@ function play(game, from, to) { for (let t = from; t <= to; t += 16) send(game, 
 const rows = (game) => game.getJudgements().map(j => [j.eventId, j.result]);
 const initialSource = JSON.stringify(configuration());
 
+// Absent Webcam ticks can cross both cuts without an idle pose publication.
+{
+  const game = ready();
+  const absent = { ...input(null), calibration: { calibrationId: "cal-1", readiness: "ready" }, webcamTrackingAbsent: true };
+  for (const t of [4, 3000, 7000, 11000]) game.advance({ timestampMs: t, clock: clock(t, true), input: absent });
+  assert.deepEqual(game.getJudgements().map(j => j.result), ["miss", "miss", "miss"]);
+  assert.equal(game.getScorePartitions().length, 2);
+}
+
 // Actual hits survive both cuts and return to the original mode's partition.
 {
   const game = ready();

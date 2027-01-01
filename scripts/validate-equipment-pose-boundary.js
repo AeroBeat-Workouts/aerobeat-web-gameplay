@@ -17,6 +17,35 @@ const input = (sample) => ({ sourceIdentity: "camera-a", calibration: { calibrat
 const poses = (sample, identity = CONFIG_A) => ["left_wrist", "right_wrist"].map((role) => { const wrist = sample.anchors.find((entry) => entry.anchor === role); return { role, mode: "flow", anchor: { x: wrist.x * 4 - 0.5, y: 2.5 - wrist.y * 3, z: 0 }, scale: 1, orientation: { x: 0, y: 0, z: 0, w: 1 }, geometryIdentity: "aerobeat/saber_capsule_v1", configIdentity: { schema: "aerobeat/equipment_config_identity", version: 1, algorithm: "sha256", value: identity } }; });
 function ready(settings) { const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "pose-boundary", countdownStepMs: 1 }); coordinator.configureContent({ ...config, ...(settings ? { flowColliderSettings: settings } : {}) }); coordinator.advance({ timestampMs: 0, clock: clock(0, false), input: { ...input(null), latestEvidence: null } }); assert.equal(coordinator.requestStart(0).accepted, true); coordinator.advance({ timestampMs: 1, clock: clock(0, false) }); coordinator.advance({ timestampMs: 2, clock: clock(0, false) }); coordinator.advance({ timestampMs: 3, clock: clock(0, false) }); return coordinator; }
 
+const absent = { ...input(null), calibration: { calibrationId: "cal-1", readiness: "ready" }, webcamTrackingAbsent: true, webcamEquipmentConfigIdentity: poses(evidence("config", 0))[0].configIdentity };
+{
+  const coordinator = createAeroGameplaySessionCoordinator({ sessionId: "absent-start", countdownStepMs: 1 });
+  coordinator.configureContent(config);
+  coordinator.advance({ timestampMs: 0, clock: clock(0, false), input: absent });
+  assert.equal(coordinator.requestStart(0).accepted, true);
+  for (const t of [1, 2, 3]) coordinator.advance({ timestampMs: t, clock: clock(0, false), input: absent });
+  assert.throws(() => coordinator.advance({ timestampMs: 4, clock: clock(4, true), input: input(null) }), /equipment/iu);
+  for (const t of [4, 1000, 1500, 3500]) coordinator.advance({ timestampMs: t, clock: clock(t, true), input: absent });
+  assert.equal(coordinator.getSnapshot().session.timelinePositionMs, 3500);
+  assert.deepEqual(coordinator.getJudgements().map(j => [j.result, j.evidenceTimestampMs]), [["miss", null], ["miss", null]]);
+  assert.equal(coordinator.getScorePartitions()[0].misses, 2);
+}
+{
+  const coordinator = ready();
+  const measured = (t, left, right) => {
+    const sample = evidence(`gap-${t}`, t, left, right);
+    coordinator.advance({ timestampMs: t, clock: clock(t, true), input: input(sample), equipmentPoses: poses(sample) });
+  };
+  measured(980, [-0.5, 1], [3.5, 1]);
+  coordinator.advance({ timestampMs: 990, clock: clock(990, true), input: absent });
+  measured(1000, [2.5, 1], [3.5, 1]); // Never sweep across the missing frame.
+  assert.equal(coordinator.getJudgements().length, 0);
+  coordinator.advance({ timestampMs: 1500, clock: clock(1500, true), input: absent });
+  measured(1950, [2.5, 1], [3.5, 1]);
+  measured(2001, [2.5, 1], [2, 1]);
+  assert.deepEqual(Object.fromEntries(coordinator.getJudgements().map(j => [j.eventId, j.result])), { "pose-note": "miss", "later-pose-note": "hit" });
+}
+
 // Missing, extra, accessor, mode, role, identity, and anchor errors reject before any state mutation.
 for (const mutate of [
   () => undefined,
