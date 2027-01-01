@@ -438,7 +438,7 @@ function cachedParts(cache, resolve, pose, volume) {
 /** One note's remembered segments for one window. The facts are stored on the history entries, never here: a note lives
  * for the whole song and would keep trimmed history alive (aerobeat-web-assembly-4fd2b). */
 class SegmentMemo {
-  /** @param {object} entry @returns {any} */
+  /** @param {object} entry @returns {object | undefined} */
   get(entry) { return EntryPoses.segments(entry)?.get(this); }
   /** @param {object} entry @param {object} value */
   set(entry, value) { let segments = EntryPoses.segments(entry); if (!segments) { segments = new Map(); EntryPoses.setSegments(entry, segments); } segments.set(this, value); }
@@ -854,7 +854,7 @@ function rememberPunchFree(memo, history, index, touched, verdictReach) {
 }
 /** Whether segment `index` is remembered and everything its result read is unchanged. @param {SegmentMemo} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index */
 function punchFreeSegment(memo, history, index) {
-  const known = memo.get(history[index]);
+  const known = /** @type {{nextT:number,nextPose:ResolvedPose,prevT:number|null,prevPose:ResolvedPose|null,line:object|null,reachFrom:number} | undefined} */ (memo.get(history[index]));
   if (known === undefined) return false;
   const next = history[index + 1]; const previous = history[index - 1] ?? null;
   return known.nextT === next.t && known.nextPose === next.pose && known.prevT === (previous?.t ?? null) && known.prevPose === (previous?.pose ?? null) &&
