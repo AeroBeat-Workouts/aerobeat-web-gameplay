@@ -1046,7 +1046,7 @@ function hermiteVelocity(from, to, m0, p, duration) {
  * @param {number} center
  * @param {SegmentMemo | null} [skip] Ascending histories only: segments (start entry -> end
  *   entry) whose times in (start entry, end entry] are left out, as isSkipped tells.
- * @param {(skip: WeakMap<object, any>, history: ReadonlyArray<any>, index: number) => boolean} [isSkipped]
+ * @param {(skip: SegmentMemo, history: ReadonlyArray<any>, index: number) => boolean} [isSkipped]
  */
 function overlapSampleTimes(history, start, end, center, skip = null, isSkipped = contactFreeSegment) {
   const times = acquireSampleTimes();
