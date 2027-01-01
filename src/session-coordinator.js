@@ -26,7 +26,7 @@ import { boxingTargetHeightWorldY, boxingColliderSettingsIdentity, boxingHookInw
 import { renameSplicedEvent } from "./chart-seam.js";
 import { createKneeColliderSettings, defaultKneeColliderSettings, kneeColliderSettingsIdentity } from "./knee-collider-collision.js";
 import { advanceKneeHandSequence, createKneeHandSequenceConfig, createKneeHandSequenceState, getKneeHandSequenceView } from "./knee-hand-sequence.js";
-import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, xrFlowEarlyWindowMs, resolvePoseAt, resolvePoseAnchorAt, sweptFlowWindowMissesHistory, sweptBoxingWindowMissesHistory, forgetNearScan } from "./equipment-pose-collision.js";
+import { colliderBackFaceTimestampMs, effectivePlayNoteAfterWindowMs, equipmentPoseAnchorEpsilonWu, resolvedGloveObbContactsBoxingTarget, resolvedSaberCapsuleContactsFlowTarget, sweptGloveObbContactsBoxingTarget, sweptSaberContactsFlowTarget, internalFlowFirstContactSliceT, sweptPoseHistoryMarginMs, pushPoseHistory, xrFlowEarlyWindowMs, resolvePoseAt, resolvePoseAnchorAt, sweptFlowWindowMissesHistory, sweptBoxingWindowMissesHistory, forgetJudgedNote } from "./equipment-pose-collision.js";
 import {
   cloneGameplayData,
   compareCodePoints,
@@ -2940,7 +2940,7 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
       // a passing arc or burst arrives as "ignored".
       if (result === "miss" || result === "ignored") {
         const eventId = String(event.eventId);
-        visualTestExcludedEventIds.add(eventId); pendingFlowNearIds.delete(eventId); rejectedFlowDirectionIds.delete(eventId);
+        visualTestExcludedEventIds.add(eventId); pendingFlowNearIds.delete(eventId); rejectedFlowDirectionIds.delete(eventId); forgetJudgedNote(event);
         return;
       }
       if (result === "hit") endJoinWarmup(event);
@@ -2954,7 +2954,7 @@ const xrPunchVerdictReach = Object.freeze({ beforeMs: xrPunchLookbackMs + 41, af
     if (shadow) { shadowJudgements.push(judgement); shadowJudgementsDirty = true; }
     else {
       judgements.push(judgement); judgementsDirty = true;
-      forgetNearScan(event); addJudgedId(String(event.eventId)); judgedEventIdsDirty = true;
+      forgetJudgedNote(event); addJudgedId(String(event.eventId)); judgedEventIdsDirty = true;
       pendingFlowNearIds.delete(String(event.eventId));
       rejectedFlowDirectionIds.delete(String(event.eventId));
       if (hitDepthHalf !== null) hitDepthHalfByEventId.set(String(event.eventId), hitDepthHalf);

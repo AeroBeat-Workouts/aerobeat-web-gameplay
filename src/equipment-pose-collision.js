@@ -286,9 +286,38 @@ class EntryPoses extends SameObject {
   #poses = undefined;
   /** @param {object} entry @returns {ResolvedAfter | undefined} */
   static get(entry) { return #poses in entry ? entry.#poses : resolvedPoseCache.get(entry); }
+  /** What notes remember about the segment that starts at this entry. It goes when the entry is trimmed. @type {Map<object, object> | undefined} */
+  #segments = undefined;
+  /** @param {object} entry @returns {Map<object, object> | undefined} */
+  static segments(entry) { return #segments in entry ? entry.#segments : segmentsElsewhere.get(entry); }
+  /** @param {object} entry @param {Map<object, object>} segments */
+  static setSegments(entry, segments) { if (#segments in entry) entry.#segments = segments; else segmentsElsewhere.set(entry, segments); }
+  /** @param {object} entry */
+  static release(entry) { if (#poses in entry) entry.#poses = undefined; }
   /** @param {object} entry @param {ResolvedAfter} poses */
   static set(entry, poses) { if (#poses in entry) entry.#poses = poses; else resolvedPoseCache.set(entry, poses); }
 }
+/** What is known about one history array, kept privately on it (see EntryPoses). Histories made elsewhere use the weak maps. */
+class HistoryFacts extends SameObject {
+  /** @type {object | undefined} */
+  #line = undefined;
+  /** @type {boolean | undefined} */
+  #ascending = undefined;
+  /** @param {object} history @returns {object | undefined} */
+  static line(history) { return #line in history ? history.#line : historyLines.get(history); }
+  /** @param {object} history @param {object} line */
+  static setLine(history, line) { if (#line in history) history.#line = line; else historyLines.set(history, line); }
+  /** @param {object} history @returns {boolean | undefined} */
+  static ascending(history) { return #ascending in history ? history.#ascending : ascendingHistories.get(history); }
+  /** @param {object} history @param {boolean} ascending */
+  static setAscending(history, ascending) { if (#ascending in history) history.#ascending = ascending; else ascendingHistories.set(history, ascending); }
+}
+/** @template {object} T @param {T} history @returns {Readonly<T>} */
+function keptHistory(history) { new HistoryFacts(history); return Object.freeze(history); }
+/** How many entries back the interpolated poses are let go. Nearly every later read is newer than this; the few
+ * older ones (a note touched from the wrong direction) are worked out again once and then kept. Kept for the whole
+ * history, they outlived the short collections and brought on the long ones (aerobeat-web-assembly-66iaw). */
+const interpolatedPoseEntries = 8;
 /** @param {number} t @param {ResolvedPose} pose @returns {Readonly<{t:number, pose: ResolvedPose}>} */
 function historyEntry(t, pose) { const entry = { t, pose }; new EntryPoses(entry); return Object.freeze(entry); }
 
@@ -321,8 +350,9 @@ export function pushPoseHistory(history, pose, timestampMs, trimMs) {
     const start = Math.max(0, firstInside - 1), next = new Array(history.length - start + 1);
     for (let index = start; index < history.length; index += 1) next[index - start] = history[index];
     next[next.length - 1] = historyEntry(timestampMs, pose);
-    Object.freeze(next);
-    historyLines.set(next, historyLine(history));
+    keptHistory(next);
+    HistoryFacts.setLine(next, historyLine(history)); HistoryFacts.setAscending(next, true);
+    if (next.length > interpolatedPoseEntries) EntryPoses.release(next[next.length - 1 - interpolatedPoseEntries]);
     return next;
   }
   const entry = () => historyEntry(timestampMs, pose);
@@ -338,13 +368,13 @@ export function pushPoseHistory(history, pose, timestampMs, trimMs) {
   // Keep one predecessor at/before the cutoff to bracket sparse segments.
   // Null/reset boundaries still clear the entire history, including this point.
   const firstInside = kept.findIndex((candidate) => candidate.t > cutoff);
-  return Object.freeze(kept.slice(Math.max(0, (firstInside < 0 ? kept.length : firstInside) - 1)));
+  return keptHistory(kept.slice(Math.max(0, (firstInside < 0 ? kept.length : firstInside) - 1)));
 }
 
 /** Histories that only grew by appending (and trimming the front) share one line: their common entries are the same. @type {WeakMap<object, object>} */
 const historyLines = new WeakMap();
 /** @param {object} history @returns {object} */
-function historyLine(history) { let line = historyLines.get(history); if (!line) { line = {}; historyLines.set(history, line); } return line; }
+function historyLine(history) { let line = HistoryFacts.line(history); if (!line) { line = {}; HistoryFacts.setLine(history, line); } return line; }
 
 /** @param {Readonly<{minX:number,maxX:number,minY:number,maxY:number}>} rectangle @param {number} radius */
 function circleContactsRectangle(center, rectangle, radius) {
@@ -405,38 +435,44 @@ function cachedParts(cache, resolve, pose, volume) {
   if (object && Object.isFrozen(pose) && !keepEquipmentPoseDerived(pose, entry)) cache.set(pose, entry);
   return parts;
 }
-/** Per note and window: history segments (start entry -> end entry) whose samples never touched it. @type {WeakMap<object, Map<string, WeakMap<object, object>>>} */
-const contactFreeSegmentCache = new WeakMap();
-/** @param {object} event @param {string} key @returns {WeakMap<object, object>} */
-function contactFreeSegments(event, key) {
-  let byKey = contactFreeSegmentCache.get(event); if (!byKey) { byKey = new Map(); contactFreeSegmentCache.set(event, byKey); }
-  let segments = byKey.get(key); if (!segments) { segments = new WeakMap(); byKey.set(key, segments); }
-  return segments;
+/** One note's remembered segments for one window. The facts are stored on the history entries, never here: a note lives
+ * for the whole song and would keep trimmed history alive (aerobeat-web-assembly-4fd2b). */
+class SegmentMemo {
+  /** @param {object} entry @returns {any} */
+  get(entry) { return EntryPoses.segments(entry)?.get(this); }
+  /** @param {object} entry @param {object} value */
+  set(entry, value) { let segments = EntryPoses.segments(entry); if (!segments) { segments = new Map(); EntryPoses.setSegments(entry, segments); } segments.set(this, value); }
 }
+/** Segments of entries not made by pushPoseHistory. @type {WeakMap<object, Map<object, object>>} */
+const segmentsElsewhere = new WeakMap();
+/** Everything the judge remembers about one note, in plain fields: one weak entry per note instead of several weak maps each.
+ * @typedef {{segments:Map<string, SegmentMemo>,lastFlow:NoteMemo|undefined,lastBoxing:NoteMemo|undefined,near:NearScan|undefined}} NoteRecord */
+/** @type {WeakMap<object, NoteRecord>} */
+const noteRecords = new WeakMap();
+/** @param {object} event @returns {NoteRecord} */
+function noteRecord(event) { let record = noteRecords.get(event); if (!record) { record = { segments: new Map(), lastFlow: undefined, lastBoxing: undefined, near: undefined }; noteRecords.set(event, record); } return record; }
+/** Per window: history segments (start entry -> end entry) whose samples never touched the note. @param {NoteRecord} record @param {string} key @returns {SegmentMemo} */
+function contactFreeSegments(record, key) { let segments = record.segments.get(key); if (!segments) { segments = new SegmentMemo(); record.segments.set(key, segments); } return segments; }
 /** Last memo inputs per note: equal inputs always build the same key, so no key is built.
- * @typedef {{center:number,start:number,end:number,timingWindowMs:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:unknown,x:unknown,y:unknown,halfSize:unknown,halfDepth:unknown,qualified:unknown,segments:WeakMap<object, object>}} NoteMemo */
-/** @type {WeakMap<object, NoteMemo>} */
-const lastFlowMemo = new WeakMap();
-/** @type {WeakMap<object, NoteMemo>} */
-const lastBoxingMemo = new WeakMap();
+ * @typedef {{center:number,start:number,end:number,timingWindowMs:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:unknown,x:unknown,y:unknown,halfSize:unknown,halfDepth:unknown,qualified:unknown,segments:SegmentMemo}} NoteMemo */
 /** @param {NoteMemo | undefined} last @param {number} center @param {number} start @param {number} end @param {number} timingWindowMs @param {PartsVolume} volume */
 function sameMemoWindow(last, center, start, end, timingWindowMs, volume) {
   return last !== undefined && last.center === center && last.start === start && last.end === end && last.timingWindowMs === timingWindowMs && last.scale === volume.scale && last.depthForward === volume.depthForward && last.depthBackward === volume.depthBackward && last.facing === volume.depthBackwardAthleteFacing && last.hasFacing === Object.hasOwn(volume, "depthBackwardAthleteFacing");
 }
 /** @param {object} event @param {number} center @param {number} start @param {number} end @param {number} timingWindowMs @param {PartsVolume} volume @param {boolean | "webcam"} solid3d */
 function flowContactFreeSegments(event, center, start, end, timingWindowMs, volume, solid3d) {
-  const last = lastFlowMemo.get(event);
+  const record = noteRecord(event), last = record.lastFlow;
   if (sameMemoWindow(last, center, start, end, timingWindowMs, volume) && last?.solid3d === solid3d) return last.segments;
-  const segments = contactFreeSegments(event, `flow|${center}|${start}|${end}|${volumeKey(volume)}|${solid3d}|${timingWindowMs}`);
-  lastFlowMemo.set(event, { center, start, end, timingWindowMs, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, x: 0, y: 0, halfSize: 0, halfDepth: 0, qualified: false, segments });
+  const segments = contactFreeSegments(record, `flow|${center}|${start}|${end}|${volumeKey(volume)}|${solid3d}|${timingWindowMs}`);
+  record.lastFlow = { center, start, end, timingWindowMs, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, x: 0, y: 0, halfSize: 0, halfDepth: 0, qualified: false, segments };
   return segments;
 }
 /** @param {object} event @param {{x:number,y:number,halfSize?:number,halfDepth?:number}} target @param {boolean} qualified @param {number} center @param {number} start @param {number} end @param {number} timingWindowMs @param {PartsVolume} volume */
 function boxingContactFreeSegments(event, target, qualified, center, start, end, timingWindowMs, volume) {
-  const last = lastBoxingMemo.get(event);
+  const record = noteRecord(event), last = record.lastBoxing;
   if (sameMemoWindow(last, center, start, end, timingWindowMs, volume) && last?.qualified === qualified && last.x === target.x && last.y === target.y && last.halfSize === target.halfSize && last.halfDepth === target.halfDepth) return last.segments;
-  const segments = contactFreeSegments(event, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${target.halfDepth}|${qualified}|${start}|${end}|${timingWindowMs}|${volumeKey(volume)}`);
-  lastBoxingMemo.set(event, { center, start, end, timingWindowMs, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d: true, x: target.x, y: target.y, halfSize: target.halfSize, halfDepth: target.halfDepth, qualified, segments });
+  const segments = contactFreeSegments(record, `boxing|${center}|${target.x}|${target.y}|${target.halfSize}|${target.halfDepth}|${qualified}|${start}|${end}|${timingWindowMs}|${volumeKey(volume)}`);
+  record.lastBoxing = { center, start, end, timingWindowMs, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d: true, x: target.x, y: target.y, halfSize: target.halfSize, halfDepth: target.halfDepth, qualified, segments };
   return segments;
 }
 /** Note collider bounds per cell box and timing window. @type {Map<string, ReturnType<typeof resolveTargetColliderBounds>>} */
@@ -588,7 +624,7 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   // Without a reprojector (VR) the scan is pure in the note, volume and the history entries
   // around the sub-window: reuse the last answer while those are unchanged.
   const settled = !reprojectEquipmentPose && Object.isFrozen(event) && Object.isFrozen(history) && isAscendingHistory(history) ? settledNearRun(history, nearStart, nearEnd) : null;
-  const known = settled === null ? undefined : nearScanCache.get(event);
+  const known = settled === null ? undefined : noteRecords.get(event)?.near;
   if (settled !== null && known !== undefined && sameNearInputs(known, history, settled, nearStart, nearEnd, volume, solid3d)) firstNearMs = known.firstNearMs;
   else {
     const nearTimes = overlapSampleTimes(history, nearStart, nearEnd, center);
@@ -608,15 +644,12 @@ export function sweptSaberContactsFlowTarget(event, history, timingWindowMs, vol
   return null;
 }
 
-/** Remember a fully tested Flow segment that never touched the note; the newest segment is always tested again. @param {WeakMap<object, object>} memo @param {ReadonlyArray<object>} history @param {number} index @param {boolean} touched */
+/** Remember a fully tested Flow segment that never touched the note; the newest segment is always tested again. @param {SegmentMemo} memo @param {ReadonlyArray<object>} history @param {number} index @param {boolean} touched */
 function rememberContactFree(memo, history, index, touched) { if (index >= 0 && !touched && index < history.length - 2) memo.set(history[index], history[index + 1]); }
 
 /** Last settled near-miss scan per note: its inputs (values only, so trimmed history entries are not
- * retained) and answer. @type {WeakMap<object, NearScan>} */
-const nearScanCache = new WeakMap();
-/** A judged note is never swept again: release its cached scan poses. @param {object} event */
-export function forgetNearScan(event) { nearScanCache.delete(event); }
-/** @typedef {{start:number,end:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:boolean|"webcam",times:number[],poses:ResolvedPose[],firstNearMs:number|null}} NearScan */
+ * retained) and answer.
+ * @typedef {{start:number,end:number,scale:unknown,depthForward:unknown,depthBackward:unknown,hasFacing:boolean,facing:unknown,solid3d:boolean|"webcam",times:number[],poses:ResolvedPose[],firstNearMs:number|null}} NearScan */
 
 /**
  * The entries [from, to] that fix every sample of the near sub-window, once that window is settled:
@@ -635,6 +668,9 @@ function settledNearRun(history, start, end) {
   while (history[to].t <= end) to += 1;
   return { from, to };
 }
+
+/** A judged note is never swept again: let go of everything remembered about it. @param {object} event */
+export function forgetJudgedNote(event) { noteRecords.delete(event); }
 
 /** @param {NearScan} known @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {{from:number,to:number}} run @param {number} start @param {number} end @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume @param {boolean} solid3d */
 function sameNearInputs(known, history, run, start, end, volume, solid3d) {
@@ -655,7 +691,7 @@ function rememberNearScan(event, history, run, start, end, volume, solid3d, firs
     if (!Object.isFrozen(history[index].pose)) return;
     times.push(history[index].t); poses.push(history[index].pose);
   }
-  nearScanCache.set(event, { start, end, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, times, poses, firstNearMs });
+  noteRecord(event).near = { start, end, scale: volume.scale, depthForward: volume.depthForward, depthBackward: volume.depthBackward, hasFacing: Object.hasOwn(volume, "depthBackwardAthleteFacing"), facing: volume.depthBackwardAthleteFacing, solid3d, times, poses, firstNearMs };
 }
 
 /**
@@ -807,7 +843,7 @@ export function sweptGloveObbContactsBoxingTarget(target, history, timingWindowM
 /** Remember a fully tested Boxing segment that never touched the note, or whose contacts were all
  * rejected for good (verdictReach); the newest segment is always tested again.
  * Values only: storing the previous entry object would chain every trimmed entry alive (see resolvedPoseCache).
- * @param {WeakMap<object, object>} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index @param {boolean} touched
+ * @param {SegmentMemo} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index @param {boolean} touched
  * @param {Readonly<{beforeMs:number,afterMs:number}> | null} verdictReach */
 function rememberPunchFree(memo, history, index, touched, verdictReach) {
   if (index < 0 || index >= history.length - 2) return;
@@ -816,7 +852,7 @@ function rememberPunchFree(memo, history, index, touched, verdictReach) {
   memo.set(history[index], Object.freeze({ nextT: next.t, nextPose: next.pose, prevT: previous?.t ?? null, prevPose: previous?.pose ?? null,
     line: touched ? historyLine(history) : null, reachFrom: touched && verdictReach !== null ? history[index].t - verdictReach.beforeMs : 0 }));
 }
-/** Whether segment `index` is remembered and everything its result read is unchanged. @param {WeakMap<object, any>} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index */
+/** Whether segment `index` is remembered and everything its result read is unchanged. @param {SegmentMemo} memo @param {ReadonlyArray<Readonly<{t:number, pose: ResolvedPose}>>} history @param {number} index */
 function punchFreeSegment(memo, history, index) {
   const known = memo.get(history[index]);
   if (known === undefined) return false;
@@ -825,7 +861,7 @@ function punchFreeSegment(memo, history, index) {
     // A rejection also read earlier and later entries: same line, and trimming has not reached them.
     (known.line === null || known.line === historyLine(history) && history[1].t <= known.reachFrom);
 }
-/** @param {WeakMap<object, object>} memo @param {ReadonlyArray<object>} history @param {number} index */
+/** @param {SegmentMemo} memo @param {ReadonlyArray<object>} history @param {number} index */
 function contactFreeSegment(memo, history, index) { return memo.get(history[index]) === history[index + 1]; }
 /** Volume fields that select glove/saber collider geometry (depthBackwardAthleteFacing presence matters). @param {{scale?:number,depthForward?:number,depthBackward?:number,depthBackwardAthleteFacing?:boolean}} volume */
 function volumeKey(volume) { return `${volume.scale}|${volume.depthForward}|${volume.depthBackward}|${Object.hasOwn(volume, "depthBackwardAthleteFacing")}|${volume.depthBackwardAthleteFacing}`; }
@@ -836,10 +872,10 @@ function isAscendingHistory(history) {
   // One frame reads the same history thousands of times.
   if (history === lastHistory) return lastHistoryAscending;
   const frozen = Object.isFrozen(history);
-  let ascending = frozen ? ascendingHistories.get(history) : undefined;
+  let ascending = frozen ? HistoryFacts.ascending(history) : undefined;
   if (ascending === undefined) {
     ascending = true; for (let index = 1; index < history.length; index += 1) if (!(history[index].t > history[index - 1].t)) { ascending = false; break; }
-    if (frozen) ascendingHistories.set(history, ascending);
+    if (frozen) HistoryFacts.setAscending(history, ascending);
   }
   if (frozen) { lastHistory = history; lastHistoryAscending = ascending; }
   return ascending;
@@ -1008,7 +1044,7 @@ function hermiteVelocity(from, to, m0, p, duration) {
  * @param {number} start
  * @param {number} end
  * @param {number} center
- * @param {WeakMap<object, object> | null} [skip] Ascending histories only: segments (start entry -> end
+ * @param {SegmentMemo | null} [skip] Ascending histories only: segments (start entry -> end
  *   entry) whose times in (start entry, end entry] are left out, as isSkipped tells.
  * @param {(skip: WeakMap<object, any>, history: ReadonlyArray<any>, index: number) => boolean} [isSkipped]
  */
